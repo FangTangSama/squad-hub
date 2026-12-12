@@ -1,12 +1,33 @@
-# SquadHub 0.5.0 开发版
+# SquadHub 0.5.1
 
 供 2 至 8 人小队使用，支持文字聊天、多个语音房、私密频道、声音板、屏幕或摄像头直播和文件传输。每人使用独立密钥，进入语音时默认关麦。同一成员再次登录会顶掉旧连接。
 
 **已有小队先升级 Mac，再更新客户端。** 0.4.0 首次引入 Mac 启动器和 Windows 桌面更新器，也包含此前未单独发布的直播画质分档。只用网页的队友无需安装程序。全新部署请直接看下文「Mac mini M4 上线」。版本计划见 [ROADMAP.md](ROADMAP.md)。
 
+## 0.4.2 直接升级与交接
+
+**安装和交接分两次确认。** 朋友保留 Mac，接任者用原有成员账号登录。无须交换密钥。更新本身不转让房主，也不授予发布权。
+
+1. 当前房主取得可信的 `SquadHub-0.5.1-Owner-Mac.zip`，在 Mac 上用 `shasum -a 256 SquadHub-0.5.1-Owner-Mac.zip` 核对发送者另行告知的外层摘要。保留原服务运行，解压到新目录，阅读 README.txt 后运行 `Update.command`。这个脚本只把包交给 Mac 本机的 0.4.2 服务。输入 YES 后在隐藏提示输入自己的房主成员密钥。无需重新初始化、覆盖目录或移动存储盘。
+2. 脚本核对服务就绪和 Windows 更新清单。等待超过三分钟时请查看「用户设置 → 本机 → Mac 服务端」和启动器日志，直播、传输可能延长等待。不要反复上传。升级后刷新原 HTTPS 网页。Windows 用户在「本机」检查更新，退出语音并停止传输后点按安装。
+3. 现任房主用新版网页或 Windows 的「用户设置 → 本机 → 小队权限」，选中接任者。把文件 `publisher-code.txt` 中的完整公开码同发布者本人核对后粘贴，点「绑定发布者并交接房主」并确认。**请核对成员名和校验码两者。** 成员名决定谁获房主权，校验码决定哪份独立凭据能上传程序。持有对应凭据的人可在 Mac 服务账户下运行程序。若只想给当前房主绑定发布凭据，可选自己。
+4. 新房主立刻取得管理权限，原房主失去这些权限。新房主可以查看全部私密频道，部分语音房需重新进入。房主随后可以转让房主或任免多名管理员。管理员能管理有权进入的频道和删除其中的消息，不能编辑仅收听的语音房，也不能授予角色、提前安装或上传版本。后续转让不改变唯一发布者。
+5. 首次绑定前 0.5.1 拒绝更新包上传。绑定后只有独立发布凭据可以上传。房主可以提前安装已排队的版本。权限跟随 `hub.db`，恢复旧数据库会恢复当时的角色。回退到 0.4.2 会重新使用 `hub.json` 原房主和旧版上传规则。不要靠修改昵称或修改原始配置来转让。
+
+### 在发布电脑准备一次性交接包
+
+已收到交接包的房主跳过本节。发布者在自己的 Windows 上使用 Python 3.11 或以上，域名替换成实际的 Tailscale 地址。下面两条只生成本地文件。首次安装的新小队运行第一条后，直接由初始房主在新版应用内绑定。
+
+```powershell
+python deploy/publish.py --init https://your-hub.ts.net
+python deploy/owner_package.py https://your-hub.ts.net release/0.5.1/SquadHub-0.5.1-update.zip release/0.5.1/SquadHub-0.5.1-Owner-Mac.zip
+```
+
+`--init` 只显示 SH1 公开校验码。重复执行复用同一份凭据。请单独安全备份 `%USERPROFILE%\.squadhub-keys\server-publisher.json` 和原 Windows 更新签名私钥。两者用途不同，都不要发送给别人。应用内不能替换发布者，丢失凭据后重新生成不能恢复原授权。现任房主也可在发布电脑用 `python deploy/publish.py --legacy-owner https://your-hub.ts.net release/0.5.1/SquadHub-0.5.1-update.zip` 向自己的 0.4.2 服务上传，仍须亲自完成第 3 步。
+
 ## 0.5.0 聊天
 
-最近的本地安装包仍是 0.4.2。下面的新功能需要升级 Go 服务并刷新网页或换用新版 Windows 客户端。旧客户端仍能收发文字，无法显示附件，纯附件消息可能显示为空白。
+下面的新功能需要升级 Go 服务并刷新网页或换用新版 Windows 客户端。旧客户端仍能收发文字，无法显示附件，纯附件消息可能显示为空白。
 
 * 在文字频道点回形针，或把光标放到输入框里按 Ctrl + V 粘贴截图。截图不需要先存盘。点预览能看大图，点叉移除，可加说明、回复或直接发送。发送失败可以重试。草稿按频道保存在本次登录的内存中。
 * 每条消息可附一个文件。PNG、JPEG、WebP、GIF 上限 24 MiB，MP4、M4V、MOV、WebM 上限 128 MiB。图片靠近可视区后加载，GIF 自动播放。点「播放视频」后下载到本机再原位播放，可用播放器控件暂停和拖动。文件不转码，能否预览、播放取决于设备解码能力。
@@ -32,11 +53,11 @@
 
 **语音通话不用挂断。** 只要没有直播或文件传输，服务器就会在短暂预告后安装。语音会短暂中断，恢复后自动关麦回到原频道。仅文字聊天的成员不会被拉进语音。Windows 桌面程序本身仍由用户点按更新，通话时不能安装客户端。
 
-**首次升级由当前服务安排。** 0.4.1 等待语音结束，0.4.0 等待所有人离线。房主可以上传 0.4.2 更新包，在「用户设置 → 本机 → Mac 服务端」点「立即更新」并确认，免去等待。无需更换启动器。0.4.2 安装后，后续升级自动采用新规则。0.3.x 机主可以直接按下文迁移到 0.4.2。
+**首次升级由当前服务安排。** 0.4.1 等待语音结束，0.4.0 等待所有人离线。旧版房主可以上传 0.5.1 更新包，在「用户设置 → 本机 → Mac 服务端」点「立即更新」并确认，免去等待。无需更换启动器。0.3.x 机主可以直接按下文迁移到 0.5.1。
 
 ## 0.4.1 加入的功能
 
-* **Mac 自动更新**。房主上传后机主无需操作。服务器自动安排安装，房主也可确认立即更新。
+* **Mac 自动更新**。发布者上传后机主无需操作。服务器自动安排安装，房主也可确认立即更新。
 * **最小化到托盘**。语音、直播、快捷键及小队连接继续工作。左键点托盘图标或再次打开 SquadHub，回到原来的窗口和频道。右键菜单可打开或退出。点窗口关闭按钮仍然退出。最小化不会退出语音房。
 * **成员信号格**。头像右下角的三格、两格、一格对应 LiveKit 报告的优秀、良好、较差。灰色表示还没有质量数据，红色短点表示连接丢失。同语音房看语音连接，其余在线成员看小队数据连接。悬停可查看详情，点队友头像也能看。底栏显示自己的路径。
 * **直连和中继**。路径指该成员到 Mac 的 Tailscale 连接，文件直传另走设备间连接。服务按 Tailscale Serve 的来源地址匹配本机 `tailscale status --json` 中的活跃节点。Mac 只读现有状态，10 秒内共用一次查询，客户端每 15 秒刷新。CLI 不可用、节点不活跃或无法匹配时显示「路径未知」。不会把设备地址和节点信息发给队友。
@@ -55,7 +76,7 @@ Go 服务启动 1 分钟后首次检查，之后每 15 分钟按 Mac 本地日�
 
 在原来运行服务的 Mac 用户下操作。两个旧版本都能直接升，不必先装过渡版。**不要重跑 `Setup.command`，不要把新包覆盖到旧目录。**
 
-1. 在下载目录运行 `shasum -a 256 SquadHub-Mac-Server-arm64.zip`，与可信的 0.4.2 `SHA256SUMS.txt` 核对。解压到新的固定目录，保留旧版目录。新版的 `launcher`、`release.zip`、`sha256` 和 `version.txt` 要放在一起，不要拆开内部 ZIP。
+1. 在下载目录运行 `shasum -a 256 SquadHub-Mac-Server-arm64.zip`，与可信的 0.5.1 `SHA256SUMS.txt` 核对。解压到新的固定目录，保留旧版目录。新版的 `launcher`、`release.zip`、`sha256` 和 `version.txt` 要放在一起，不要拆开内部 ZIP。
 2. 通知全员结束传输、直播和语音，退出小队。手动启动的服务在原终端按 Control + C。登录自启动的服务用下方命令停掉，然后把 `dev.squadhub.host.plist` 移到安全的备份目录。新安装脚本不会覆盖已有登录项。若停服失败，先确认旧进程确实已退出，不要直接开第二套服务。
 
 ```sh
@@ -63,20 +84,20 @@ launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.squadhub.host.p
 ```
 
 3. 停服后把整个 `~/Library/Application Support/SquadHub` 和文件存储目录另存一份，包含 `hub.json`、`livekit.yaml`、`hub.db` 及其附属文件和隐藏标记 `.squadhub-volume`。原件留在原处，外接盘挂载路径和 Tailscale Serve 映射不变。
-4. 在新版目录运行 **`InstallLogin.command`**（推荐，当前用户登录后常驻），或运行 **`Start.command`**（手动，保持终端打开），只选一种。首次启动会把版本包导入数据目录的 `versions/0.4.2`，写入 `active`，继续使用原配置和数据库。以后该目录已有 `active` 时，重跑启动脚本不会导入另一个 ZIP。
-5. 打开 `~/Library/Application Support/SquadHub/launcher.log`，确认出现 `ready 0.4.2`。全员刷新原 HTTPS 页面一次，确认聊天历史、文件列表、语音和文件收发正常。0.3.0 网页没有更新提示；从 0.3.1 起，网页在加入或同步频道时发现版本变化，会提示「有新版本，点击刷新」，不会自动刷新。先保存草稿再点。
+4. 在新版目录运行 **`InstallLogin.command`**（推荐，当前用户登录后常驻），或运行 **`Start.command`**（手动，保持终端打开），只选一种。首次启动会把版本包导入数据目录的 `versions/0.5.1`，写入 `active`，继续使用原配置和数据库。以后该目录已有 `active` 时，重跑启动脚本不会导入另一个 ZIP。
+5. 打开 `~/Library/Application Support/SquadHub/launcher.log`，确认出现 `ready 0.5.1`。全员刷新原 HTTPS 页面一次，确认聊天历史、文件列表、语音和文件收发正常。0.3.0 网页没有更新提示；从 0.3.1 起，网页在加入或同步频道时发现版本变化，会提示「有新版本，点击刷新」，不会自动刷新。先保存草稿再点。
 
 ## Windows 桌面版首次安装
 
-1. Windows 11 x64 用户先完全退出旧便携版，保留原目录作为回退备份。它没有更新器，需要手动安装一次。在下载目录用 PowerShell 运行 `Get-FileHash .\SquadHub-0.4.2-Windows-x64-setup.exe -Algorithm SHA256`，核对同版 `SHA256SUMS.txt`，再运行本次发布的 NSIS 安装程序。安装到当前用户，不要单独复制 EXE 或混用旧 DLL。SHA-256 只用于核对文件，之后应用内更新还会用内置公钥验证签名。
-2. 从开始菜单打开 SquadHub，不再使用旧快捷方式。确认已连接 Tailscale；如需登录，使用小队原来的 `https://` 开头、`.ts.net` 结尾的完整地址和自己的成员密钥。进入「用户设置 → 本机」确认 Windows 客户端版本为 0.4.2。
+1. Windows 11 x64 用户先完全退出旧便携版，保留原目录作为回退备份。它没有更新器，需要手动安装一次。在下载目录用 PowerShell 运行 `Get-FileHash .\SquadHub-0.5.1-Windows-x64-setup.exe -Algorithm SHA256`，核对同版 `SHA256SUMS.txt`，再运行本次发布的 NSIS 安装程序。安装到当前用户，不要单独复制 EXE 或混用旧 DLL。SHA-256 只用于核对文件，之后应用内更新还会用内置公钥验证签名。
+2. 从开始菜单打开 SquadHub，不再使用旧快捷方式。确认已连接 Tailscale；如需登录，使用小队原来的 `https://` 开头、`.ts.net` 结尾的完整地址和自己的成员密钥。进入「用户设置 → 本机」确认 Windows 客户端版本为 0.5.1。
 3. 以后配置好地址后，启动时及每 4 小时只检查更新，也可在「本机」点「检查更新」。先结束文件传输、挂断语音并停止直播，等切房完成，再点「下载安装 … 并重启」。程序会校验更新签名并退出安装；若低于服务端要求的最低版本，需先更新才能加入。验签失败不要绕过，联系房主核对包和签名。
 
-## 房主以后怎样推送更新
+## 发布者以后怎样推送更新
 
 **打 Git 标签不会更新小队。** 首次迁移完成后，日常发布只上传一个双端更新包。Mac 完成健康检查后才会向 Windows 提供新版。独立启动器本身不随更新包替换。
 
-1. 在发布机准备比线上更高的新版本。以 0.4.3 为例，同步 npm 的 package.json 和 package-lock.json、Cargo.toml 和 Cargo.lock、tauri.conf.json 及 Go 的 server/main.go 中的 serverVersion，按兼容性决定是否提高 `minClient`，先备份上次发布文件。源码包取自 Git HEAD，构建前先提交本次发布的改动并确认工作区干净。使用原有 Windows 发布环境（Python 3.11 或更高、已安装的 npm 依赖、项目内工具缓存、Mac arm64 LiveKit、原 Windows 更新签名私钥）。**不要重新生成密钥**，不要把私钥放进仓库或发布包。
+1. 在发布机准备比线上更高的新版本。以 0.5.2 为例，同步 npm 的 package.json 和 package-lock.json、Cargo.toml 和 Cargo.lock、tauri.conf.json 及 Go 的 server/main.go 中的 serverVersion，按兼容性决定是否提高 `minClient`，先备份上次发布文件。源码包取自 Git HEAD，构建前先提交本次发布的改动并确认工作区干净。使用原有 Windows 发布环境（Python 3.11 或更高、已安装的 npm 依赖、项目内工具缓存、Mac arm64 LiveKit、原 Windows 更新签名私钥）。**不要重新生成密钥**，不要把私钥放进仓库或发布包。
 2. 在项目根目录按顺序构建。以下用新开的 PowerShell，先构建网页再编译嵌入网页的 Mac 服务。每条命令都应成功；若报错就停下，不要打包旧产物。
 
 ```powershell
@@ -94,16 +115,16 @@ go -C server build -trimpath -o ../.tools/squadhub .
 go -C server build -trimpath -o ../.tools/launcher ./cmd/launcher
 Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
 python deploy/windows.py
-python deploy/pack.py --out release/staging-0.4.3
+python deploy/pack.py --out release/staging-0.5.2
 ```
 
-3. `--out` 必须指向一个新目录。核对 `release/staging-0.4.3/SHA256SUMS.txt`，确认打包的版本、安装包和签名正确。以下命令**会向目标小队上传**。把示例域名换成自己确认过的 Tailscale HTTPS 域名（不带端口或子路径），文件名换成本次版本。只传 `-update.zip`，不要传 Mac 首装包、单独的 EXE 或源码 ZIP。
+3. `--out` 必须指向一个新目录。核对 `release/staging-0.5.2/SHA256SUMS.txt`，确认打包的版本、安装包和签名正确。以下命令**会向目标小队上传**。把示例域名换成自己确认过的 Tailscale HTTPS 域名（不带端口或子路径），文件名换成本次版本。只传 `-update.zip`，不要传 Mac 首装包、单独的 EXE 或源码 ZIP。
 
 ```powershell
-python deploy/publish.py https://your-hub.ts.net release/staging-0.4.3/SquadHub-0.4.3-update.zip
+python deploy/publish.py https://your-hub.ts.net release/staging-0.5.2/SquadHub-0.5.2-update.zip
 ```
 
-4. 在隐藏输入提示中输入**房主的成员密钥**，不是 Windows 签名私钥。不要把密钥放进命令行。服务端检查版本、ZIP 结构和 SHA-256，但不验证 Mac 程序签名；掌握房主密钥的人有能力在 Mac 服务账户下运行代码。一次只接受一个待安装版本，更新包上限 192 MiB。
+4. 脚本从本机独立凭据文件读取发布授权，目标地址必须匹配首次登记的地址。服务端检查版本、ZIP 结构和 SHA-256。一次只接受一个待安装版本，更新包上限 192 MiB。不要发送或粘贴私人凭据。
 5. **HTTP 202 只表示已排队。** 房主在「用户设置 → 本机 → Mac 服务端」查看活动人数、文件传输状态和截止时间。如需提前更新，先通知队友，再点「立即更新 → 确认中断并更新」。此操作跳过等待，会中断语音、直播和传输。
 6. 更新后核对当前版本、聊天和语音。启动器在停服后备份配置和数据库，切换版本并检查 HTTP、数据库和 LiveKit。健康检查失败时会尝试恢复上一版和停服快照，详情见 Mac 的 `launcher.log`。网页按提示刷新，Windows 用户自己决定何时点击下载安装。
 
@@ -174,7 +195,7 @@ launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.squadhub.host.p
 
 ## 频道和权限
 
-**Mac 机主和小队房主可以是不同的人。** 0.4.2 只支持一位房主。首次安装时把要当房主的成员填在第一位。已有小队以 `hub.json` 的 `Owner` 为准，值必须与 `Members` 中的成员名完全一致。该成员用自己的密钥登录即可。当前房主也能[上传服务端更新](#房主以后怎样推送更新)，请勿为了管理频道而共用房主密钥。
+**机主、房主和发布者可以分别由不同的人担任。** 首次安装时第一个成员是初始房主。以后请在应用内转让。只有发布者能[上传新版本](#发布者以后怎样推送更新)。
 
 * 默认有“综合聊天”“开黑组队”两个文字频道，有“小队大厅”“排位车队”“休闲区”三个语音房。登录后自动进入小队大厅。点另一间语音房会重新申请权限、停止原直播并关麦切换，原房间的人声、画面和声音板不会跟过来。
 * 房主点侧栏分类右边的加号新建频道，悬停频道点铅笔管理名称、权限和归档。默认“综合聊天”和“小队大厅”固定公开，不能修改或归档。归档的频道会从列表隐藏，记录保存在数据库中，本版没有恢复入口。
@@ -235,19 +256,20 @@ Windows Chrome 158 实测，1299×891 的画面从 1050×720 降到 788×540、5
 
 ### 本机复测 Mac 自动更新
 
-仅在独立的 Windows 测试环境运行。按发布环境设置 Go 路径，先构建网页，在项目根目录执行下列命令。需要本机 Chrome、Node、`.tools/lkwin/livekit-server.exe` 和空闲的回环端口 7460、7880、7881、7882。测试使用独立目录，不读取小队的实际配置。0.4.3 和 0.4.4 均为测试版本号。
+仅在独立的 Windows 测试环境运行。需要 Chrome、Node、Go、项目内的 LiveKit 和空闲的回环端口。先准备由 0.4.2 原源码构建的 `.tools/hub-042.exe`，保留该版嵌入网页。不能只改新服务的版本号，因为新服务的上传权限有变化。Windows 安装用独立测试标识和临时签名，两套夹具基于当前客户端设置不同版本号。测试仅使用临时数据和模拟设备。
 
 ```powershell
 npm run build
 $env:CGO_ENABLED = '0'
-go -C server build -trimpath -ldflags="-X main.serverVersion=0.4.2" -o ../.tools/hub-042.exe .
-go -C server build -trimpath -ldflags="-X main.serverVersion=0.4.3" -o ../.tools/hub-043.exe .
+go -C server build -trimpath -o ../.tools/hub-051.exe .
+python deploy/windows.py --fixtures
 $env:SQUAD_RELEASE_TEST = '1'
+$env:SQUAD_NSIS_TEST = '1'
 go -C server test ./cmd/launcher -run '^TestLocalRelease$' -count=1 -v -timeout 7m
-Remove-Item Env:SQUAD_RELEASE_TEST
+Remove-Item Env:SQUAD_RELEASE_TEST, Env:SQUAD_NSIS_TEST
 ```
 
-测试让一名成员保持开麦，另一名留在文字聊天。直传邀请结束后，验证服务器无需等挂断就会更新，重连后恢复草稿、关麦回房。随后打开模拟摄像头，缩短临时队列的截止时间，检查直播保护、两次提醒、到期强更、房主强更和失败回滚。没有修改电脑时钟。它不能代替在 Mac 上验证 launchd 和真实 Tailscale 路径。
+验证开麦时自动安装、HTTP 与 LiveKit 恢复、从同一个 ZIP 下载 Windows 更新并点按重启、任免管理员、首次交接、再次转让、成员凭据拒绝及专用凭据上传。0.5.2 是故意崩溃的测试版本，分别验证倒计时到期和房主提前安装后的自动回滚。没有验证真实 Mac 的 launchd 和跨机 Tailscale。
 
 ### 通用构建与联调
 
