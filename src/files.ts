@@ -13,6 +13,7 @@ export type Stored = {
   SHA: string
 }
 export type Profile = {
+  boot?: string
   serverVersion?: string
   minClient?: string
   user: string
@@ -219,7 +220,7 @@ export async function hashPrefix(s: Sink, signal: AbortSignal) {
   }
   return h
 }
-export async function download(api: API, f: Stored, status: Status, signal: AbortSignal) {
+export async function download(api: API, f: Stored, status: Status, signal: AbortSignal, begin: () => Promise<void>) {
   if (!desktop && !('showSaveFilePicker' in window)) {
     const a = document.createElement('a')
     a.href = (await api.link(f.ID)) + '&download=1'
@@ -228,6 +229,8 @@ export async function download(api: API, f: Stored, status: Status, signal: Abor
   }
   const sink = await chooseSink(f.Name)
   try {
+    await begin()
+    signal.throwIfAborted()
     if (sink.size > f.Size) throw Error('请选择一个空文件或未下载完的同一文件')
     const h = await hashPrefix(sink, signal)
     let pos = sink.size

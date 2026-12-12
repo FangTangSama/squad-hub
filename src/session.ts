@@ -42,6 +42,7 @@ export class Session {
   private pathsTimer?: number
   private paths = new Map<string, string>()
   private pathsUntil = 0
+  private transfer = ''
   private presence = ''
   private readonly levels = new Map<string, number>()
   constructor(
@@ -86,6 +87,35 @@ export class Session {
   }
   get online() {
     return this.bus.state === ConnectionState.Connected
+  }
+  async beginTransfer() {
+    if (!this.profile.boot) return // server before 0.4.1
+    if (!this.online || this.closed) throw Error('小队正在重连，请稍后传输')
+    const path = '/api/transfers/' + crypto.randomUUID() + '?sid=' + encodeURIComponent(this.bus.localParticipant.sid)
+    this.transfer = path
+    try {
+      await this.api.request(path, 'POST', {}, undefined, AbortSignal.timeout(6000))
+      if (this.transfer !== path || this.closed) throw Error('传输已取消')
+    } catch (e) {
+      if (this.transfer === path) this.transfer = ''
+      void this.releaseTransfer(path)
+      throw e
+    }
+  }
+  private async releaseTransfer(path: string) {
+    for (let i = 0; i < 3; i++) {
+      try {
+        await this.api.request(path, 'DELETE', {}, undefined, AbortSignal.timeout(5000))
+        return
+      } catch {
+        if (this.closed) return
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+    }
+  }
+  endTransfer() {
+    if (this.transfer) void this.releaseTransfer(this.transfer)
+    this.transfer = ''
   }
   private pref(id: string) {
     return 'squadhub.seen.' + JSON.stringify([this.api.base, this.profile.user, id])
@@ -282,6 +312,7 @@ export class Session {
   async dispose() {
     if (this.closed) return
     this.closed = true
+    this.endTransfer()
     clearTimeout(this.updateTimer)
     clearTimeout(this.pathsTimer)
     this.stop.abort()

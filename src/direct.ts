@@ -34,6 +34,7 @@ export class Direct {
     private incoming: (i?: Incoming) => void,
     private done: (msg: string) => void,
     private busy: () => boolean,
+    private begin: () => Promise<void>,
   ) {
     room.on(RoomEvent.DataReceived, this.receive)
     room.on(RoomEvent.ParticipantDisconnected, this.gone)
@@ -88,6 +89,8 @@ export class Direct {
     }
     this.call = c
     try {
+      await this.begin()
+      c.abort.signal.throwIfAborted()
       c.info.sha = await digest(file, this.status, c.abort.signal)
       c.abort.signal.throwIfAborted()
       this.status('等待 ' + peer + ' 接收', 0, file.size)
@@ -109,6 +112,8 @@ export class Direct {
         return
       }
       c.sink = sink
+      await this.begin()
+      c.abort.signal.throwIfAborted()
       if (sink.size > c.info.size) throw Error('目标文件更大，请换一个路径')
       this.guard(c)
       this.status('建立直连', sink.size, c.info.size)

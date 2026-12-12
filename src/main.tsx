@@ -97,6 +97,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     setProgress({ label, n, total })
   }
   const finish = (s: string) => {
+    session.endTransfer()
     abort.current = null
     busy.current = false
     setProgress(undefined)
@@ -120,6 +121,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
       },
       finish,
       () => busy.current,
+      () => session.beginTransfer(),
     )
     direct.current = d
     return () => {
@@ -492,7 +494,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                 <button
                   title="下载"
                   disabled={!!progress || !storage}
-                  onClick={() => void job((s) => download(api, f, update, s), '下载操作已完成')}
+                  onClick={() => void job((s) => download(api, f, update, s, () => session.beginTransfer()), '下载操作已完成')}
                 >
                   <ArrowDownToLine />
                 </button>
@@ -712,7 +714,10 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               if (peers.has(to)) send(offline)
               else
                 void job(
-                  (s) => api.upload(offline, to, update, s, () => !session.online || peers.has(to)),
+                  async (s) => {
+                    await session.beginTransfer()
+                    await api.upload(offline, to, update, s, () => !session.online || peers.has(to))
+                  },
                   '离线文件已送达服务器',
                 )
             }}
