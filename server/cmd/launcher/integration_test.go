@@ -24,8 +24,8 @@ func TestLocalRelease(t *testing.T) {
 		t.Skip("opt in to local process integration")
 	}
 	root, _ := filepath.Abs("../../..")
-	hub := filepath.Join(root, ".tools", "hub-041.exe")
-	next := filepath.Join(root, ".tools", "hub-042.exe")
+	hub := filepath.Join(root, ".tools", "hub-042.exe")
+	next := filepath.Join(root, ".tools", "hub-043.exe")
 	lk := filepath.Join(root, ".tools", "lkwin", "livekit-server.exe")
 	for _, port := range []string{"7460", "7880", "7881"} {
 		l, err := net.Listen("tcp4", "127.0.0.1:"+port)
@@ -67,10 +67,10 @@ func TestLocalRelease(t *testing.T) {
 		must(z.Close())
 		return b.Bytes()
 	}
-	first := pack("0.4.1", hub)
+	first := pack("0.4.2", hub)
 	initial := t.TempDir()
 	must(os.WriteFile(filepath.Join(initial, "release.zip"), first, 0600))
-	must(release.Atomic(initial, "version.txt", "0.4.1"))
+	must(release.Atomic(initial, "version.txt", "0.4.2"))
 	must(release.Atomic(initial, "sha256", fmt.Sprintf("%x", sha256.Sum256(first))))
 	must(initialize(dir, initial))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -93,7 +93,7 @@ func TestLocalRelease(t *testing.T) {
 		}
 		t.Fatalf("timeout %s, active %s, last action %s", v, release.Text(dir, "active"), release.Text(dir, "last-update"))
 	}
-	until("0.4.1")
+	until("0.4.2")
 	t.Log("bootstrap OK")
 	upload := func(v string, data []byte) {
 		req, err := http.NewRequest("POST", "http://127.0.0.1:7460/api/admin/updates/"+v, bytes.NewReader(data))
@@ -145,11 +145,11 @@ func TestLocalRelease(t *testing.T) {
 		}
 		must(cmd.Wait())
 	}
-	withMember("0.4.1", "0.4.2", "wait", pack("0.4.2", next))
-	until("0.4.2")
-	t.Log("voice and transfer deferred upgrade; chat-only users rejoined without voice and retained drafts")
+	withMember("0.4.2", "0.4.3", "wait", pack("0.4.3", next))
+	until("0.4.3")
+	t.Log("transfer deferred upgrade, open microphone did not block it, muted and text-only rejoin verified")
 	for _, name := range required {
-		if _, err := os.Stat(filepath.Join(dir, "versions", "0.4.1", "backup", name)); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, "versions", "0.4.2", "backup", name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -157,23 +157,23 @@ func TestLocalRelease(t *testing.T) {
 	// downloaded or foreign program in a crash fixture.
 	crash, err := os.Executable()
 	must(err)
-	withMember("0.4.2", "0.4.3", "deadline", pack("0.4.3", crash))
-	until("0.4.2")
-	if release.Text(dir, "last-update") != "0.4.3 更新失败，已回滚至 0.4.2" {
+	withMember("0.4.3", "0.4.4", "deadline", pack("0.4.4", crash))
+	until("0.4.3")
+	if release.Text(dir, "last-update") != "0.4.4 更新失败，已回滚至 0.4.3" {
 		t.Fatal("deadline rollback failed")
 	}
-	t.Log("five-minute and final-minute warnings, busy deadline, rollback and muted voice rejoin verified")
+	t.Log("five-minute and final-minute warnings, live camera deadline, rollback and muted voice rejoin verified")
 	must(os.Remove(filepath.Join(dir, "last-update")))
-	withMember("0.4.2", "0.4.3", "force", pack("0.4.3", crash))
-	until("0.4.2")
-	if release.Text(dir, "last-update") != "0.4.3 更新失败，已回滚至 0.4.2" {
+	withMember("0.4.3", "0.4.4", "force", pack("0.4.4", crash))
+	until("0.4.3")
+	if release.Text(dir, "last-update") != "0.4.4 更新失败，已回滚至 0.4.3" {
 		t.Fatal("missing rollback status")
 	}
 	t.Log("owner override triggered crash and automatic rollback; HTTP and LiveKit healthy")
 	cancel()
 	<-done
 	must(manualRollback(dir))
-	if release.Text(dir, "active") != "0.4.1" {
+	if release.Text(dir, "active") != "0.4.2" {
 		t.Fatal("manual rollback failed")
 	}
 }

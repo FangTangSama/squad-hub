@@ -1,5 +1,4 @@
-// Used only by the launcher integration test. An isolated Chrome user joins
-// real local LiveKit rooms. No display capture or audio playback is requested.
+// Local LiveKit only, using synthetic microphones and cameras.
 import { chromium } from 'playwright-core'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,7 +9,7 @@ const [dir, version, action, target] = process.argv.slice(2)
 const browser = await chromium.launch({
   channel: 'chrome',
   headless: true,
-  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio'],
 })
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 const url = 'http://127.0.0.1:7460'
@@ -36,10 +35,22 @@ try {
   const page = await enter('Owner')
   const friend = action === 'wait' || action === 'deadline' ? await enter('Friend') : undefined
   const boot = (await state()).boot
-  if (action !== 'wait') {
-    // The synthetic microphone is deliberately enabled before the restart.
-    await button(page, '开麦').click()
-    await button(page, '静音').waitFor()
+  await button(page, '开麦').click()
+  await button(page, '静音').waitFor()
+  if (action === 'wait') {
+    // The invitation must predate the upload. Voice alone starts the countdown.
+    stage = 'file invitation'
+    await button(friend, '离开频道').click()
+    await friend.locator('.connection').getByText('未连接语音').waitFor()
+    await button(page, '文件传输').click()
+    await page.locator('select').selectOption('Friend')
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'demo.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(1024),
+    })
+    await friend.getByText(/想给你发送文件/).waitFor()
+  } else {
+    await button(page, '开启摄像头').click()
+    await button(page, '关闭摄像头').waitFor()
   }
   if (action !== 'deadline') {
     await button(page, '用户设置').click()
@@ -60,8 +71,12 @@ try {
   } else {
     const now = button(page, '立即更新')
     await now.waitFor()
+    await page.getByText(/语音无需挂断/).waitFor()
     await sleep(7000)
-    assert.equal((await state()).current, version)
+    const queued = await state()
+    assert.equal(queued.current, version)
+    assert.equal(queued.installAt, undefined)
+    if (action === 'force') assert.equal(queued.activity.live, 1)
     assert.equal(readFileSync(join(dir, 'active'), 'utf8').trim(), version)
     await now.click()
     if (action === 'force') {
@@ -72,20 +87,10 @@ try {
     } else {
       await button(page, '继续等待').click()
       await page.keyboard.press('Escape')
-      stage = 'file invitation'
-      await button(page, '文件传输').click()
-      await page.locator('select').selectOption('Friend')
-      await page.locator('input[type=file]').setInputFiles({
-        name: 'demo.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(1024),
-      })
-      await friend.getByText(/想给你发送文件/).waitFor()
-      await button(page, '离开频道').click()
-      // Dismiss the invitation only after both have left voice.
-      await friend.evaluate(() => document.querySelector('button[aria-label="离开频道"]').click())
       stage = 'transfer blocks idle switch'
-      await sleep(17000)
+      await sleep(8000)
       const before = await state()
-      assert.equal(before.activity.voice, 0)
+      assert.equal(before.activity.voice, 1)
       assert.ok(before.activity.transfers > 0)
       assert.equal(before.current, version)
       assert.equal(before.installAt, undefined)
@@ -93,8 +98,12 @@ try {
       await friend.keyboard.press('Escape')
       await button(page, '文字聊天').click()
       await page.getByRole('textbox', { name: '输入消息' }).fill('keep my draft')
-      stage = 'idle warning'
-      await page.locator('.serverCountdown').waitFor()
+      stage = 'warning during ongoing voice'
+      await page.locator('.serverCountdown').getByText(/无需挂断/).waitFor()
+      await button(page, '静音').waitFor()
+      const voice = await state()
+      assert.equal(voice.activity.voice, 1)
+      assert.ok(voice.installAt > voice.now && voice.installAt - voice.now <= 12000)
     }
   }
   stage = 'reconnect'
@@ -106,14 +115,15 @@ try {
   assert.equal(after.current, action === 'wait' ? target : version)
   if (action === 'wait') {
     stage = 'restored draft'
+    await button(page, '文字聊天').click()
     assert.equal(await page.getByRole('textbox', { name: '输入消息' }).inputValue(), 'keep my draft')
-    for (const p of [page, friend]) await p.locator('.connection').getByText('未连接语音').waitFor()
+    await friend.locator('.connection').getByText('未连接语音').waitFor()
     await page.locator('.webUpdate').waitFor()
-  } else {
-    stage = 'muted voice'
-    await button(page, '开麦').waitFor()
-    await page.locator('.connection').getByText('语音已连接').waitFor()
   }
+  stage = 'muted voice'
+  await button(page, '开麦').waitFor()
+  await button(page, '开启摄像头').waitFor()
+  await page.locator('.connection').getByText('语音已连接').waitFor()
   console.log('rejoined')
 } catch (e) {
   console.log('failed: ' + stage + ' ' + e.name)
