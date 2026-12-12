@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"squadhub/internal/release"
 	"syscall"
 	"time"
@@ -99,6 +100,16 @@ func prepare(dir, source, v string) error {
 	defer os.RemoveAll(tmp)
 	if err = release.Extract(source, tmp, v); err != nil {
 		return err
+	}
+	// The Windows integration harness uses native replacements in the same
+	// archive layout as Darwin. CreateProcess requires an executable suffix.
+	if runtime.GOOS == "windows" {
+		for _, name := range []string{"squadhub", "livekit-server"} {
+			path := filepath.Join(tmp, name)
+			if err = os.Rename(path, path+".exe"); err != nil {
+				return err
+			}
+		}
 	}
 	target := filepath.Join(root, v)
 	// A power loss before the transaction began may leave a staged directory.
