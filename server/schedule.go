@@ -112,10 +112,13 @@ func deadline(path string) time.Time {
 // The original launcher accepts only an empty hub or a version-bound "force"
 // marker. Keep the verified ZIP outside pending until this policy approves it,
 // then hand off atomically. Only the launcher stops processes or installs code.
-func (h *hub) dispatch(v string, now time.Time) error {
+func (h *hub) dispatch(v, trigger string, now time.Time) error {
 	queued := filepath.Join(h.dir, "queued")
 	if !release.Newer(v, serverVersion) || release.Text(queued, "version") != v {
 		return errors.New("stale release")
+	}
+	if err := release.Atomic(queued, "trigger", trigger); err != nil {
+		return err
 	}
 	if err := release.Atomic(queued, "force", v); err != nil {
 		return err
@@ -177,7 +180,11 @@ func (h *hub) consider(now time.Time, inspect func(string) (rooms.Activity, erro
 			return nil
 		}
 	}
-	if err := h.dispatch(v, now); err != nil {
+	trigger := "idle"
+	if !now.Before(end) {
+		trigger = "deadline"
+	}
+	if err := h.dispatch(v, trigger, now); err != nil {
 		h.updates.drain = time.Time{}
 		return err
 	}

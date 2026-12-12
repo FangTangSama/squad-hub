@@ -81,7 +81,7 @@ func TestScheduleActivity(t *testing.T) {
 	a.Voice = 0
 	check(100*time.Second, false, "")
 	check(113*time.Second, false, "9.0.0")
-	if release.Text(filepath.Join(x.dir, "pending"), "force") != "9.0.0" {
+	if release.Text(filepath.Join(x.dir, "pending"), "force") != "9.0.0" || release.Text(filepath.Join(x.dir, "pending"), "trigger") != "idle" {
 		t.Fatal("launcher handoff missing")
 	}
 }
@@ -109,7 +109,7 @@ func TestScheduleDeadline(t *testing.T) {
 	if err := x.consider(end, active); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 3 || release.Text(filepath.Join(x.dir, "pending"), "force") != "9.0.0" {
+	if calls != 3 || release.Text(filepath.Join(x.dir, "pending"), "force") != "9.0.0" || release.Text(filepath.Join(x.dir, "pending"), "trigger") != "deadline" {
 		t.Fatal("busy room bypassed deadline")
 	}
 }

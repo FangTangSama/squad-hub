@@ -63,7 +63,7 @@ func TestOwnerUpload(t *testing.T) {
 	post("North", "0.4.2/now", nil, false, 409)
 	post("North", "0.4.1/now", nil, false, 202)
 	pending := filepath.Join(x.dir, "pending")
-	if release.Text(pending, "force") != "0.4.1" {
+	if release.Text(pending, "force") != "0.4.1" || release.Text(pending, "trigger") != "owner" {
 		t.Fatal("missing override")
 	}
 	if err := release.Extract(pending, t.TempDir(), "0.4.1"); err != nil {

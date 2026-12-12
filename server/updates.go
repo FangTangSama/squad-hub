@@ -123,7 +123,7 @@ func (h *hub) adminUpdate(w http.ResponseWriter, r *http.Request, user string) {
 			http.Error(w, "待安装版本已变化", 409)
 			return
 		}
-		if err := h.dispatch(v, time.Now()); err != nil {
+		if err := h.dispatch(v, "owner", time.Now()); err != nil {
 			http.Error(w, "无法安排更新", 503)
 			return
 		}

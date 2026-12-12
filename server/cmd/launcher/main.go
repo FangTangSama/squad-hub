@@ -208,7 +208,14 @@ func run(ctx context.Context, dir string) error {
 				continue
 			}
 		}
-		log.Printf("install %s -> %s, owner override=%t", v, next, force)
+		trigger := "idle"
+		if force {
+			trigger = release.Text(pending, "trigger")
+			if trigger != "idle" && trigger != "deadline" && trigger != "owner" {
+				trigger = "owner" // 0.4.0 wrote force only for owner overrides
+			}
+		}
+		log.Printf("install %s -> %s, trigger=%s", v, next, trigger)
 		p.stop()
 		if err = snapshot(dir, v); err != nil {
 			log.Println("backup failed; no installation", err)
