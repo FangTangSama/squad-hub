@@ -63,6 +63,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     setDialog('settings')
   }
   const { voice: v, api, profile } = session
+  const streamQuality = v.quality
   const self = v.room.localParticipant
   const others = profile.members.filter((n) => n !== profile.user)
   const peers = session.bus.remoteParticipants
@@ -352,6 +353,22 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             <AudioLines />
           </button>
         </header>
+        {streamQuality && (
+          <div className="streamQuality" role="status" data-limited={streamQuality.reason !== 'none'}>
+            <Radio />
+            <b>我的直播 · {streamQuality.current.height}p{streamQuality.current.fps}</b>
+            <span>
+              {{ none: '正常', bandwidth: '网络受限', cpu: 'CPU 受限', other: '帧率受限' }[streamQuality.reason]}
+            </span>
+            {streamQuality.warning && (
+              <strong>
+                {streamQuality.reason === 'cpu'
+                  ? 'CPU 负载过高，直播可能卡顿'
+                  : '网络不足，直播可能卡顿'}
+              </strong>
+            )}
+          </div>
+        )}
         {tab === 'voice' ? (
           <Stage session={session} edit={setExpand} select={watch} settings={() => configure('audio')} />
         ) : tab === 'chat' ? (
@@ -598,7 +615,10 @@ function Hub({ session, leave, forget, notice }: HubProps) {
       {dialog === 'settings' && <Settings {...{ session, leave, forget, change, close }} initial={page} />}
       {dialog === 'share' && (
         <Modal title="共享画面" close={close}>
-          <p>选择清晰度和码率上限，实际画质会随网络调整。</p>
+          <p>
+            {v.priority === 'motion' ? '流畅优先' : '清晰优先'} · 所选画质为上限，最低 360p30。
+            可在用户设置的“本机”页更改直播优先选项。
+          </p>
           <div className="choices">
             {presets.map((p, i) => (
               <button

@@ -258,6 +258,23 @@ export function Settings({
       {page === 'keys' && <Shortcuts keys={session.keys} />}
       {page === 'device' && (
         <div className="settingsPage" key="device">
+          <label className="line setting">
+            <strong>直播优先</strong>
+            <select
+              aria-label="直播优先"
+              value={session.voice.priority}
+              onChange={(e) => session.voice.setPriority(e.target.value === 'detail' ? 'detail' : 'motion')}
+            >
+              <option value="motion">流畅优先</option>
+              <option value="detail">清晰优先</option>
+            </select>
+          </label>
+          <p>
+            {session.voice.priority === 'motion'
+              ? '优先保留 60 帧，到 720p 后再降到 30 帧。'
+              : '优先保留分辨率，先降到 30 帧。'}
+            下次共享画面时生效。
+          </p>
           <div className="line">
             <strong>减少动态效果</strong>
             <Switch

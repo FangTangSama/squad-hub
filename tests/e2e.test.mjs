@@ -236,6 +236,7 @@ test(
         await p.locator('footer').getByText('共享画面').click()
         await p.getByText('选择窗口').click()
         await p.locator('footer').getByText('停止共享').waitFor()
+        await p.locator('.streamQuality').getByText(/360p30/).waitFor()
       }
       await c.waitForFunction(() => document.querySelectorAll('.watch').length === 2)
       for (const name of ['North', 'West']) {
@@ -243,8 +244,10 @@ test(
         await c.waitForFunction(
           () =>
             document.querySelector('video')?.videoWidth === 640 &&
+            document.querySelector('video')?.videoHeight === 360 &&
             document.querySelectorAll('audio').length === 2,
         )
+        await c.locator('.overlay').getByText(/640 × 360/).waitFor({ state: 'attached' })
         await delay(1000)
         assert.equal(await c.locator('audio:not([muted])').count(), 2)
         assert.equal(await c.locator('video').count(), 1)
@@ -258,6 +261,9 @@ test(
       assert.deepEqual(pageErrors, [])
       await b.getByRole('button', { name: '用户设置' }).click()
       await b.getByRole('button', { name: '本机', exact: true }).click()
+      const priority = b.getByRole('combobox', { name: '直播优先' })
+      assert.equal(await priority.inputValue(), 'motion')
+      await priority.selectOption('detail')
       await b.getByRole('button', { name: '退出小队' }).click()
       await b.getByRole('button', { name: '重新加入' }).waitFor()
       assert.equal(await b.locator('input[type=password]').count(), 0)
@@ -309,6 +315,7 @@ test(
         'false',
       )
       await b.getByRole('button', { name: '本机', exact: true }).click()
+      assert.equal(await priority.inputValue(), 'detail')
       await b.getByRole('button', { name: '忘记此设备' }).click()
       await b.getByRole('button', { name: '确认忘记并离开' }).click()
       await b.getByRole('button', { name: '加入小队' }).waitFor()

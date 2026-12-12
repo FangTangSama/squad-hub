@@ -488,6 +488,30 @@ header h2 svg.lucide {
   background: #ff586922;
   color: #ff8c9e;
 }
+.streamQuality {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  flex: none;
+  padding: 7px 16px;
+  background: #212438;
+  color: #dbdfff;
+  font-size: 12px;
+  line-height: 18px;
+}
+.streamQuality svg {
+  width: 15px;
+  height: 15px;
+  color: #ff8c9e;
+}
+.streamQuality span {
+  color: var(--green);
+}
+.streamQuality[data-limited='true'] span,
+.streamQuality strong {
+  color: #ffcc8d;
+}
 .streamCount .lucide,
 .live .lucide {
   width: 14px;
