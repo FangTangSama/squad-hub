@@ -277,7 +277,7 @@ export class Voice {
       const surface = video.getSettings().displaySurface
       if (pid && withSound) {
         sound?.stop()
-        const native = await gameTrack(pid, () => {
+        const native = await gameTrack(Math.max(0,pid), () => {
           this.warn('应用音频采集中断，已停止共享')
           void this.stopShare()
         })

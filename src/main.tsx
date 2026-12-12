@@ -172,7 +172,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
   const [sources, setSources] = useState<[number, string][]>([]),
     [pid, setPid] = useState(0)
   const showShare = () => {
-    setPid(0)
+    setPid(windows ? -1 : 0)
     setSources([])
     setDialog('share')
     if (windows)
@@ -629,25 +629,27 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             <span>
               <Check />
             </span>
-            同时分享窗口声音
+            同时分享声音
           </label>
           {windows && sound && (
             <label className="line">
               声音来源
               <select aria-label="声音来源" value={pid} onChange={(e) => setPid(+e.target.value)}>
-                <option value={0}>跟随系统窗口选择</option>
+                <option value={-1}>系统声音，排除 SquadHub</option>
+                <optgroup label="高级 · 只录所选游戏">
                 {sources.map(([id, name]) => (
                   <option key={id + name} value={id}>
                     {name} · {id}
                   </option>
                 ))}
+                </optgroup>
               </select>
             </label>
           )}
           <p>
             {!sound
               ? '只共享画面，不采集应用声音。'
-              : pid
+              : pid === -1 ? '会分享其他应用和通知的声音。只想分享游戏时，请在高级选项中选择游戏窗口。' : pid
                 ? '将通过 WASAPI 采集所选应用及子进程声音。下一步请选择相同游戏的画面。'
                 : '在系统弹窗中选择游戏窗口并勾选分享音频。若系统不支持，将只共享画面。'}
           </p>

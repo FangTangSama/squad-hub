@@ -42,7 +42,9 @@ pub fn stop_audio() {
 
 fn capture(pid: u32, id: u64, stream: &Channel<Response>) -> Result<(), Box<dyn std::error::Error>> {
     initialize_mta().ok()?;
-    let mut client = AudioClient::new_application_loopback_client(pid, true)?;
+    // PID zero is our UI sentinel. WASAPI receives the real app PID.
+    let target = if pid == 0 { std::process::id() } else { pid };
+    let mut client = AudioClient::new_application_loopback_client(target, pid != 0)?;
     let format = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
     let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 };
     client.initialize_client(&format, Direction::Capture, mode, None)?;
@@ -73,7 +75,7 @@ fn capture(pid: u32, id: u64, stream: &Channel<Response>) -> Result<(), Box<dyn 
 
 #[tauri::command]
 pub fn start_audio(pid: u32, stream: Channel<Response>) -> Result<(), String> {
-    if !audio_windows().iter().any(|(id, _)| *id == pid) {
+    if pid != 0 && !audio_windows().iter().any(|(id, _)| *id == pid) {
         return Err("所选应用已退出，请重新选择".to_owned());
     }
     let id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
