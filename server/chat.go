@@ -22,6 +22,7 @@ type message struct {
 	ParentText string          `json:"parentText"`
 	Reactions  json.RawMessage `json:"reactions"`
 	Media      *chatMedia      `json:"media,omitempty"`
+	Mentions   json.RawMessage `json:"mentions"`
 }
 
 func (h *hub) readMessages(w http.ResponseWriter, r *http.Request, user string) map[string]any {
@@ -44,6 +45,7 @@ func (h *hub) readMessages(w http.ResponseWriter, r *http.Request, user string) 
 	rows, e := h.db.Query(`SELECT m.id,m.author,m.body,m.created,m.edited,m.reply,
  COALESCE(p.author,''),COALESCE(NULLIF(substr(p.body,1,120),''), '[附件] ' || parent.name,''),
  COALESCE(a.name,''),COALESCE(a.mime,''),COALESCE(a.bytes,0),
+ (SELECT json_group_array(json_object('pos',pos,'user',target) ORDER BY pos) FROM mentions WHERE message=m.id),
  (SELECT json_group_array(json_object('emoji',emoji,'user',author)) FROM reactions WHERE message=m.id)
  FROM messages m LEFT JOIN messages p ON m.reply=p.id AND m.channel=p.channel
  LEFT JOIN chat_media a ON a.message=m.id LEFT JOIN chat_media parent ON parent.message=p.id
@@ -56,13 +58,14 @@ func (h *hub) readMessages(w http.ResponseWriter, r *http.Request, user string) 
 	items := []message{}
 	for rows.Next() {
 		var m message
-		var reactions string
+		var reactions, mentions string
 		var a chatMedia
-		if rows.Scan(&m.ID, &m.User, &m.Text, &m.Created, &m.Edited, &m.Reply, &m.ParentUser, &m.ParentText, &a.Name, &a.Mime, &a.Size, &reactions) != nil {
+		if rows.Scan(&m.ID, &m.User, &m.Text, &m.Created, &m.Edited, &m.Reply, &m.ParentUser, &m.ParentText, &a.Name, &a.Mime, &a.Size, &mentions, &reactions) != nil {
 			http.Error(w, "读取消息失败", 500)
 			return nil
 		}
 		m.Reactions = json.RawMessage(reactions)
+		m.Mentions = json.RawMessage(mentions)
 		if a.Name != "" {
 			m.Media = &a
 		}
@@ -179,6 +182,9 @@ func (h *hub) saveChat(w http.ResponseWriter, r *http.Request, user string, in c
 				_, e = tx.Exec("INSERT INTO reactions(message,author,emoji) VALUES(?,?,?)", msgID, user, in.Emoji)
 			}
 		}
+	}
+	if e == nil && (mid == "" || r.Method != "POST") {
+		e = h.setMentions(tx, c, user, msgID, in.Text)
 	}
 	if e == nil {
 		_, e = tx.Exec("UPDATE channels SET changes=changes+1 WHERE id=?", c.ID)

@@ -38,13 +38,15 @@ type accessRule struct {
 }
 type channel struct {
 	accessRule
-	ListenOnly bool   `json:"listenOnly"`
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Name       string `json:"name"`
-	Version    int    `json:"version"`
-	Change     int64  `json:"change"`
-	Last       int64  `json:"last"`
+	ListenOnly  bool     `json:"listenOnly"`
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	Name        string   `json:"name"`
+	Version     int      `json:"version"`
+	Change      int64    `json:"change"`
+	Last        int64    `json:"last"`
+	Mentionable []string `json:"mentionable,omitempty"`
+	LastMention int64    `json:"lastMention,omitempty"`
 }
 
 func (h *hub) initChannels() error {
@@ -62,6 +64,10 @@ func (h *hub) initChannels() error {
  CREATE TABLE IF NOT EXISTS chat_media (
  message INTEGER PRIMARY KEY, object TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
  mime TEXT NOT NULL, bytes INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS mentions (
+ message INTEGER NOT NULL, pos INTEGER NOT NULL, target TEXT NOT NULL, channel TEXT NOT NULL,
+ PRIMARY KEY(message,pos));
+ CREATE INDEX IF NOT EXISTS by_mentioned ON mentions(channel,target,message);
  CREATE TABLE IF NOT EXISTS reactions (
  message INTEGER NOT NULL, author TEXT NOT NULL, emoji TEXT NOT NULL,
  PRIMARY KEY(message,author,emoji));
@@ -98,13 +104,14 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 const channelFields = `SELECT id,kind,name,access,version,changes,
- COALESCE((SELECT max(m.id) FROM messages m WHERE m.channel=c.id),0)
+ COALESCE((SELECT max(m.id) FROM messages m WHERE m.channel=c.id),0),
+ COALESCE((SELECT max(message) FROM mentions WHERE channel=c.id AND target=?),0)
  FROM channels c WHERE archived=0`
 
 func readChannel(row interface{ Scan(...any) error }) (channel, error) {
 	var c channel
 	var access string
-	err := row.Scan(&c.ID, &c.Kind, &c.Name, &access, &c.Version, &c.Change, &c.Last)
+	err := row.Scan(&c.ID, &c.Kind, &c.Name, &access, &c.Version, &c.Change, &c.Last, &c.LastMention)
 	if err == nil && access != "*" {
 		if strings.HasPrefix(access, "[") {
 			c.Private = true
@@ -119,7 +126,7 @@ func (h *hub) allowed(c channel, user string) bool {
 	return !c.Private || user == h.Owner || slices.Contains(c.Members, user)
 }
 func (h *hub) permitted(w http.ResponseWriter, r *http.Request, user, kind string) (channel, bool) {
-	c, e := readChannel(h.db.QueryRow(channelFields+" AND id=?", r.PathValue("channel")))
+	c, e := readChannel(h.db.QueryRow(channelFields+" AND id=?", user, r.PathValue("channel")))
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		http.Error(w, "读取频道失败", 500)
 		return c, false
@@ -149,7 +156,7 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		s.Lock()
 	}
 	defer s.Unlock()
-	rows, e := h.db.Query(channelFields + " ORDER BY c.rowid")
+	rows, e := h.db.Query(channelFields+" ORDER BY c.rowid", user)
 	if e != nil {
 		http.Error(w, "读取频道列表失败", 500)
 		return
@@ -164,6 +171,9 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		}
 		if !h.allowed(c, user) {
 			continue
+		}
+		if c.Kind == "text" {
+			c.Mentionable = h.mentionable(c, user)
 		}
 		if user != h.Owner {
 			c.ListenOnly = slices.Contains(c.Listeners, user)
