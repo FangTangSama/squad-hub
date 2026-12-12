@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -58,8 +59,16 @@ def main():
     if not re.fullmatch(r"(0|[1-9][0-9]{0,7})(\.(0|[1-9][0-9]{0,7})){2}", version):
         raise RuntimeError("Invalid version")
     tauri = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text("utf-8"))
-    if tauri["version"] != version:
-        raise RuntimeError("Package and Tauri versions disagree")
+    npm = json.loads((ROOT / "package-lock.json").read_text("utf-8"))
+    cargo = tomllib.loads((ROOT / "src-tauri/Cargo.toml").read_text("utf-8"))
+    lock = tomllib.loads((ROOT / "src-tauri/Cargo.lock").read_text("utf-8"))
+    hub_source = (ROOT / "server/main.go").read_text("utf-8")
+    server = re.search(r'^var serverVersion = "([^"]+)"$', hub_source, re.MULTILINE)
+    rust_versions = {p["version"] for p in lock["package"] if p["name"] == cargo["package"]["name"]}
+    if (not server or any(v != version for v in (tauri["version"], npm["version"],
+            npm["packages"][""]["version"], cargo["package"]["version"], server[1]))
+            or rust_versions != {version}):
+        raise RuntimeError("Source versions disagree")
     if digest(livekit) != LIVEKIT_HASH:
         raise RuntimeError("Unexpected LiveKit binary")
     for binary in (hub, launcher, livekit):
