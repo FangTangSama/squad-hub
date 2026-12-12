@@ -90,7 +90,7 @@ async function close() {
   }
   client = undefined
 }
-async function checkTray(page) {
+async function checkTray(page, room = '排位车队', hidden) {
   const run = (...args) =>
     execFileSync(
       'powershell.exe',
@@ -99,6 +99,7 @@ async function checkTray(page) {
     ).trim()
   const handle = run()
   assert.match(handle, /^\d+$/)
+  if (hidden) await hidden()
   const other = start(app, [], { ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(dir, 'second') })
   try {
     for (let i = 0; i < 120 && other.exitCode === null; i++) await sleep(100)
@@ -109,7 +110,7 @@ async function checkTray(page) {
   run(handle)
   assert.equal(client.exitCode, null)
   assert.equal(await page.locator('.me b').textContent(), 'Orion')
-  assert.equal(await page.locator('header h2').textContent(), '排位车队')
+  assert.equal(await page.locator('header h2').textContent(), room)
   console.log('Minimize to tray and second launch restored the same window and room')
 }
 try {
@@ -139,7 +140,7 @@ try {
   })
   assert.ok(sealed, 'Windows DPAPI record absent')
   if (process.env.SQUAD_OVERLAY_TEST === '1')
-    await (await import('./overlay.mjs')).checkOverlay(p,client.pid,url,members.Luna)
+    await (await import('./overlay.mjs')).checkOverlay(p, client.pid, url, members.Luna, checkTray)
   if(process.env.SQUAD_ECHO==='1')await (await import('./echo.mjs')).echo(p,url,members)
   await button(p, '新建文字频道').click()
   await p.locator('dialog input[type=text],dialog input:not([type])').fill('桌面联调')

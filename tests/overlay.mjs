@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 
-export async function checkOverlay(p, pid, url, key) {
+export async function checkOverlay(p, pid, url, key, checkTray) {
   const visible = (on) =>
     execFileSync(
       'powershell.exe',
@@ -41,7 +41,9 @@ export async function checkOverlay(p, pid, url, key) {
     // Supply a continuous, silent-to-the-machine input so the SFU has a stable
     // active speaker even between Chromium's default fake device pulses.
     await peer.addInitScript(() => {
-      navigator.mediaDevices.getUserMedia = async () => {
+      const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        if (constraints.video) return original(constraints)
         const audio = new AudioContext()
         const source = audio.createOscillator()
         const out = audio.createMediaStreamDestination()
@@ -68,8 +70,35 @@ export async function checkOverlay(p, pid, url, key) {
     await button(p, '本机').click()
     await toggle.click()
     visible(false)
+    const mode = p.getByRole('switch', { name: '游戏模式', exact: true })
+    assert.equal(await mode.getAttribute('aria-checked'), 'false')
+    await mode.click()
     await p.keyboard.press('Escape')
     console.log('Windows overlay followed synthetic peer speech, mute, unmute and manual disable')
+    await button(peer, '开启摄像头').click()
+    await button(p, '观看直播').click()
+    const playing = () =>
+      p.waitForFunction(() => {
+        const v = document.querySelector('.stage video')
+        return v?.videoWidth > 0 && v.currentTime > 0
+      })
+    await playing()
+    await checkTray(p, '小队大厅', async () => {
+      await p.locator('[data-game-mode="background"]').waitFor({ state: 'attached' })
+      assert.equal(await p.locator('.stage video').count(), 0)
+      assert.ok(
+        await p.locator('audio').evaluate((el) => el.srcObject?.getAudioTracks()[0]?.readyState === 'live'),
+      )
+      assert.equal(await p.locator('.member.watching').count(), 1)
+    })
+    await p.locator('[data-game-mode="ready"]').waitFor()
+    await playing()
+    await button(p, '停止观看').click()
+    await button(p, '用户设置').click()
+    await button(p, '本机').click()
+    await mode.click()
+    await p.keyboard.press('Escape')
+    console.log('Background video paused, voice track remained live, stream returned after tray restore')
   } finally {
     await browser.close()
   }

@@ -1,7 +1,7 @@
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    App, AppHandle, Manager, WindowEvent,
+    App, AppHandle, Emitter, Manager, WindowEvent,
 };
 
 pub fn show(app: &AppHandle) {
@@ -9,6 +9,7 @@ pub fn show(app: &AppHandle) {
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
+        let _ = main.emit("squad-background", false);
     }
 }
 
@@ -46,15 +47,15 @@ fn install_tray(app: &App) -> tauri::Result<()> {
 
 pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // Never hide the window if the system tray could not be created.
-    if let Err(err) = install_tray(app) {
-        eprintln!("Tray unavailable: {err}");
-        return Ok(());
-    }
+    let tray = install_tray(app).map_err(|err| eprintln!("Tray unavailable: {err}")).is_ok();
     if let Some(main) = app.get_webview_window("main") {
         let window = main.clone();
         main.on_window_event(move |event| {
             if matches!(event, WindowEvent::Resized(_)) && window.is_minimized().unwrap_or(false) {
-                let _ = window.hide();
+                let _ = window.emit("squad-background", true);
+                if tray { let _ = window.hide(); }
+            } else if let WindowEvent::Focused(focused) = event {
+                let _ = window.emit("squad-background", !*focused);
             }
         });
     }

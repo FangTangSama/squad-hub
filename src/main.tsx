@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { listen } from '@tauri-apps/api/event'
 import { streamOf } from './room'
 import { Chat } from './chat'
 import { BoardPanel, ChannelEditor, type Editor } from './channels'
@@ -73,6 +74,9 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     if (!windows) return
     const background = () => session.setBackground(true)
     const update = () => session.setBackground(document.hidden || !document.hasFocus())
+    // WebView2 can keep the document visible while the native tray window is hidden.
+    const unlisten = listen<boolean>('squad-background', ({payload}) => session.setBackground(payload))
+      .catch(() => undefined)
     window.addEventListener('blur', background)
     window.addEventListener('focus', update)
     document.addEventListener('visibilitychange', update)
@@ -81,6 +85,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
       window.removeEventListener('blur', background)
       window.removeEventListener('focus', update)
       document.removeEventListener('visibilitychange', update)
+      void unlisten.then((remove) => remove?.())
     }
   }, [session])
   const [textId, setTextId] = useState('general')
