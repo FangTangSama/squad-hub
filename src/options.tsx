@@ -272,6 +272,15 @@ export function Settings({
                 />
               </div>
               <p>在前台屏幕左上角显示正在说话的队友。鼠标可点穿，独占全屏游戏可能看不到。</p>
+              <div className="line setting">
+                <strong>游戏模式</strong>
+                <Switch
+                  label="游戏模式"
+                  active={session.gameMode}
+                  change={() => session.setGameMode(!session.gameMode)}
+                />
+              </div>
+              <p>窗口退到后台时暂停观看画面、聊天视频和界面动画，保留语音和自己发出的直播。回到窗口后恢复直播画面。</p>
             </>
           )}
           {session.profile.owner && <ServerUpdate session={session} />}

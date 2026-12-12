@@ -69,6 +69,20 @@ function Hub({ session, leave, forget, notice }: HubProps) {
   const others = profile.members.filter((n) => n !== profile.user)
   const peers = session.bus.remoteParticipants
   const inVoice = !!session.voiceId && !session.switching
+  useEffect(() => {
+    if (!windows) return
+    const background = () => session.setBackground(true)
+    const update = () => session.setBackground(document.hidden || !document.hasFocus())
+    window.addEventListener('blur', background)
+    window.addEventListener('focus', update)
+    document.addEventListener('visibilitychange', update)
+    update()
+    return () => {
+      window.removeEventListener('blur', background)
+      window.removeEventListener('focus', update)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [session])
   const [textId, setTextId] = useState('general')
   const textChannel =
     session.channels.find((c) => c.kind === 'text' && c.id === textId) ??
@@ -136,11 +150,11 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     if (textId !== textChannel.id) setTextId(textChannel.id)
   }, [inVoice, session.switching, session.voiceId, tab, textChannel.id, textId, dialog])
   useEffect(() => {
-    if (tab !== 'files') return
+    if (tab !== 'files' || session.saving) return
     void reload()
     const timer = setInterval(reload, 15000)
     return () => clearInterval(timer)
-  }, [tab])
+  }, [tab, session.saving])
   const job = async (fn: (s: AbortSignal) => Promise<void>, label: string) => {
     if (busy.current) return
     const c = (abort.current = new AbortController())
@@ -225,7 +239,8 @@ function Hub({ session, leave, forget, notice }: HubProps) {
   const liveCount = live.length + Number(v.sharing)
   return (
     <main
-      className={'app ' + (side ? 'withSide' : '')}
+      className={'app ' + (side ? 'withSide' : '') + (session.saving ? ' reduce' : '')}
+      data-game-mode={session.saving ? 'background' : session.gameMode ? 'ready' : undefined}
       onPointerDown={() => {
         if (inVoice && !v.room.canPlaybackAudio) void v.room.startAudio().catch(() => {})
       }}
@@ -343,6 +358,11 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               <Volume2 />
               启用声音
             </button>
+          )}
+          {session.gameMode && (
+            <span className="gameStatus" title="游戏模式">
+              {session.saving ? '后台省资源' : '游戏模式'}
+            </span>
           )}
           <span className="onlineCount">
             <i />

@@ -41,6 +41,26 @@ export class Session {
   updateAvailable = false
   keys: Hotkeys
   overlay = windows && preference('squadhub.overlay') === 'true'
+  gameMode = windows && preference('squadhub.gameMode') === 'true'
+  private background = false
+  get saving() {
+    return this.gameMode && this.background
+  }
+  setGameMode(enabled: boolean) {
+    this.gameMode = windows && enabled
+    preference('squadhub.gameMode', String(this.gameMode))
+    this.applyGameMode()
+  }
+  setBackground(value: boolean) {
+    if (!windows || this.closed || value === this.background) return
+    this.background = value
+    if (this.gameMode) this.applyGameMode()
+  }
+  private applyGameMode() {
+    this.voice.pauseVideo(this.saving)
+    if (this.saving) document.querySelectorAll<HTMLVideoElement>('.chat video').forEach((v) => v.pause())
+    this.refresh()
+  }
   private speakers: SpeakerQueue
   drafts = new Map<string, string>()
   mediaDrafts = new Map<string, File>()
@@ -270,6 +290,10 @@ export class Session {
   }
   private async pollPaths() {
     if (this.closed) return
+    if (this.saving) {
+      this.pathsTimer = window.setTimeout(() => void this.pollPaths(), 15000)
+      return
+    }
     const paths = new Map<string, string>()
     try {
       const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)])
@@ -359,6 +383,7 @@ export class Session {
         )
       }
       if (!grant) return true
+      this.voice.pauseVideo(this.saving)
       this.voice.deaf = deaf
       this.voice.listenOnly = grant.listenOnly
       this.voice.board.output(deaf)

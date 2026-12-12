@@ -73,7 +73,7 @@ export function Player({ v }: { v: Voice }) {
           onDoubleClick={() => void video.current?.requestFullscreen()}
         />
       ) : (
-        <p>正在加载画面…</p>
+        <p>{v.videoPaused ? '游戏模式已暂停后台画面，返回窗口后恢复' : '正在加载画面…'}</p>
       )}
       <div className="overlay">
         <b className="live">LIVE</b>

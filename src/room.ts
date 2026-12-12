@@ -27,6 +27,7 @@ export function streamOf(p: { getTrackPublication(source: Track.Source): unknown
 export class Voice {
   room = new Room({ adaptiveStream: false, dynacast: false, stopLocalTrackOnUnpublish: true })
   watching = ''
+  videoPaused = false
   deaf = false
   ptt = false
   listenOnly = false
@@ -99,7 +100,7 @@ export class Voice {
           document.body.append(el)
           this.mix()
         }
-        if (pub.source !== Microphone && p.identity !== this.watching) pub.setSubscribed(false)
+        if (!this.needsTrack(pub, p)) pub.setSubscribed(false)
         refresh()
       })
       .on(RoomEvent.TrackUnsubscribed, (track, pub) => {
@@ -141,12 +142,24 @@ export class Voice {
       this.playback.delete(id)
     }
   }
-  private sync(pub: RemoteTrackPublication, p: RemoteParticipant) {
-    const need =
+  private needsTrack(pub: RemoteTrackPublication, p: RemoteParticipant) {
+    return (
       pub.source === Microphone ||
       (p.identity === this.watching &&
-        (pub.source === ScreenShare || pub.source === Camera || pub.source === ScreenShareAudio))
-    pub.setSubscribed(need)
+        (pub.source === ScreenShareAudio ||
+          (!this.videoPaused && (pub.source === ScreenShare || pub.source === Camera))))
+    )
+  }
+  private sync(pub: RemoteTrackPublication, p: RemoteParticipant) {
+    pub.setSubscribed(this.needsTrack(pub, p))
+  }
+  pauseVideo(paused: boolean) {
+    if (this.videoPaused === paused || this.closed) return
+    this.videoPaused = paused
+    // Never renegotiate the microphone or the selected stream's audio on blur.
+    this.room.remoteParticipants.get(this.watching)?.videoTrackPublications.forEach((pub) => {
+      if (pub.source === ScreenShare || pub.source === Camera) pub.setSubscribed(!paused)
+    })
   }
   select(id: string, audible = true) {
     if (audible && this.watching !== id && !this.closed) chimes.play(id ? 'watch' : 'stop')
@@ -250,6 +263,7 @@ export class Voice {
     return !!this.room.localParticipant.getTrackPublication(ScreenShareAudio)
   }
   get video() {
+    if (this.videoPaused) return undefined
     const p = this.room.remoteParticipants.get(this.watching)
     const source = this.watching ? p : this.room.localParticipant
     return (

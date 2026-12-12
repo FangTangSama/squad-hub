@@ -143,6 +143,17 @@ header h2 b {
 .syncing {
   color: #ffcc8d;
 }
+.gameStatus {
+  color: #91ecc7;
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #23413b;
+}
+@media (max-width: 950px) {
+  .gameStatus { display: none; }
+}
 .dock .call.recording,
 .joinVoice {
   color: #85f0c5;
