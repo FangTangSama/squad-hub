@@ -1,0 +1,284 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn, execFileSync } from 'node:child_process'
+import { readFileSync, mkdtempSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { join, resolve } from 'node:path'
+import { chromium } from 'playwright-core'
+
+const lk = process.env.LIVEKIT_BIN,
+  hub = process.env.HUB_BIN
+test(
+  'local SFU, files, participant controls, sound settings and remembered login',
+  { skip: !lk || !hub, timeout: 160000 },
+  async (t) => {
+    const dir = mkdtempSync(resolve('.tools', 'test-'))
+    const url = 'http://127.0.0.1:17460'
+    const base = ['-data', dir]
+    execFileSync(hub, [...base, '-init', 'North,West,East'])
+    const { Members } = JSON.parse(readFileSync(join(dir, 'hub.json')))
+    const procs = [
+      spawn(lk, ['--config', join(dir, 'livekit.yaml')], { windowsHide: true }),
+      spawn(hub, [...base, '-listen', '127.0.0.1:17460'], { windowsHide: true }),
+    ]
+    for (const child of procs) {
+      child.stderr.on('data', (s) => {
+        if (/error|failed|invalid|yaml|not found/i.test(s)) console.log(String(s).slice(0, 420))
+      })
+      child.stdout.resume()
+    }
+    t.after(() => procs.forEach((c) => c.kill()))
+    const browser = await chromium.launch({
+      channel: 'chrome',
+      headless: true,
+      args: [
+        '--use-fake-device-for-media-stream',
+        '--use-fake-ui-for-media-stream',
+        '--autoplay-policy=no-user-gesture-required',
+        '--disable-background-timer-throttling',
+      ],
+    })
+    t.after(() => browser.close())
+    const pages = []
+    async function enter(name) {
+      const p = await browser.newPage({ viewport: { width: 1176, height: 774 } })
+      p.setDefaultTimeout(12000)
+      pages.push(p)
+      p.on('pageerror', (e) => console.log('page error', name, e.message))
+      p.on('console', (m) => {
+        if (m.type() === 'error' || m.type() === 'warning')
+          console.log(
+            name,
+            m
+              .text()
+              .replace(/access_token=[^&\s]+/g, 'access_token=...')
+              .slice(0, 165),
+          )
+      })
+      await p.addInitScript(() => {
+        window.tones = []
+        const start = OscillatorNode.prototype.start
+        OscillatorNode.prototype.start = function (...args) {
+          window.tones.push(this.frequency.value)
+          return start.apply(this, args)
+        }
+        window.showSaveFilePicker = async ({ suggestedName }) =>
+          (await navigator.storage.getDirectory()).getFileHandle(suggestedName, { create: true })
+        // No real screen or microphone is read during this test.
+        navigator.mediaDevices.getDisplayMedia = async () => {
+          const canvas = document.createElement('canvas')
+          canvas.width = 640
+          canvas.height = 360
+          const ctx = canvas.getContext('2d')
+          const timer = setInterval(() => {
+            ctx.fillStyle = '#172541'
+            ctx.fillRect(0, 0, 640, 360)
+            ctx.fillStyle = 'white'
+            ctx.fillText(Date.now().toString(), 50, 40)
+          }, 50)
+          const stream = canvas.captureStream(20)
+          const video = stream.getVideoTracks()[0],
+            settings = video.getSettings.bind(video)
+          video.getSettings = () => ({ ...settings(), displaySurface: 'window' })
+          video.onmute = () => clearInterval(timer)
+          const audio = new AudioContext(),
+            source = audio.createOscillator(),
+            dest = audio.createMediaStreamDestination()
+          source.connect(dest)
+          source.start()
+          stream.addTrack(dest.stream.getAudioTracks()[0])
+          return stream
+        }
+      })
+      await p.goto(url)
+      if (name === 'North') {
+        await p.getByText('加入小队', { exact: true }).waitFor()
+        await delay(480)
+        await p.screenshot({ path: '.tools/login.png' })
+      }
+      assert.ok(await p.getByRole('checkbox').isChecked())
+      await p.locator('input[placeholder="粘贴成员密钥"]').fill(Members[name])
+      await p.getByText('加入小队', { exact: true }).click()
+      await p
+        .locator('header')
+        .waitFor({ timeout: 20000 })
+        .catch(async (e) => {
+          console.log((await p.locator('body').innerText()).slice(0, 500))
+          throw e
+        })
+      return p
+    }
+    await delay(700)
+    const a = await enter('North'),
+      b = await enter('West')
+    const send = async (p, name, buf) => {
+      await p.getByRole('button', { name: '文件传输' }).click()
+      await p.locator('select').selectOption(name)
+      await p
+        .locator('input[type=file]')
+        .setInputFiles({ name: '录像.bin', mimeType: 'application/octet-stream', buffer: buf })
+    }
+    const bytes = Buffer.alloc(5 * 1024 * 1024 + 999, 47)
+    bytes[1234] = 89
+    // Seed the exact first MiB so the test exercises resume in both transports.
+    const partial = (p) =>
+      p.evaluate(async () => {
+        const h = await (
+          await navigator.storage.getDirectory()
+        ).getFileHandle('录像.bin', { create: true })
+        const w = await h.createWritable()
+        const prefix = new Uint8Array(1024 * 1024).fill(47)
+        prefix[1234] = 89
+        await w.write(prefix)
+        await w.close()
+      })
+    const check = async (p) =>
+      assert.deepEqual(
+        await p.evaluate(async () => {
+          const f = await (
+            await (await navigator.storage.getDirectory()).getFileHandle('录像.bin')
+          ).getFile()
+          return [
+            f.size,
+            new Uint8Array(await f.slice(1234, 1235).arrayBuffer())[0],
+            new Uint8Array(await f.slice(-1).arrayBuffer())[0],
+          ]
+        }),
+        [bytes.length, 89, 47],
+      )
+    try {
+      await a.locator('.connection').getByText('已连接').waitFor()
+      await a.getByRole('button', { name: '开麦', exact: true }).click()
+      await a.getByRole('button', { name: '静音', exact: true }).waitFor()
+      await a.getByText('2 / 3').waitFor()
+      await a.mouse.move(2, 2)
+      await delay(550)
+      await a.screenshot({ path: '.tools/room.png' })
+      await b.waitForFunction(() => document.querySelectorAll('audio').length === 1)
+      await a.waitForFunction(() => window.tones.includes(904) && window.tones.includes(659))
+      await b.getByRole('button', { name: '声音设置' }).click()
+      await b.getByRole('switch', { name: '直播与观看' }).click()
+      await b.locator('#effects').fill('29')
+      await b.getByRole('button', { name: '试听' }).click()
+      await b.getByRole('dialog').screenshot({ path: '.tools/settings.png', animations: 'disabled' })
+      await b.keyboard.press('Escape')
+      await b.getByRole('button', { name: '关闭提示音' }).click()
+      const tones = await b.evaluate(() => window.tones.length)
+      await b.getByRole('button', { name: '耳机静音', exact: true }).click()
+      assert.equal(await b.locator('audio').evaluate((el) => el.muted), true)
+      await b.getByRole('button', { name: '恢复声音' }).click()
+      assert.equal(await b.evaluate(() => window.tones.length), tones)
+      await b.getByRole('button', { name: '开启提示音' }).click()
+      await b.locator('.member').filter({ hasText: 'North' }).getByRole('button').click()
+      await b.locator('dialog input[type=range]').first().fill('57')
+      assert.equal(await b.locator('audio').evaluate((el) => el.volume), 0.57)
+      await b.keyboard.press('Escape')
+      await partial(b)
+      await send(a, 'West', bytes)
+      await b.getByText('接收并保存').click()
+      await a.getByText(/直传完成/).waitFor({ timeout: 20000 })
+      await check(b)
+      const list = await fetch(url + '/api/files', {
+        headers: { Authorization: 'Bearer ' + Members.North },
+      })
+      assert.equal((await list.json()).files.length, 0)
+      console.log('direct 5 MiB verified, server empty')
+      await send(a, 'East', bytes)
+      await a.getByText('确认离线投递').click()
+      await a.getByText('录像.bin', { exact: true }).waitFor()
+      await a.getByText('离线文件已送达服务器').click()
+      await a.screenshot({ path: '.tools/files.png', animations: 'disabled' })
+      console.log('offline delivery verified')
+      const c = await enter('East')
+      await partial(c)
+      await c.getByRole('button', { name: '文件传输' }).click()
+      await c.locator('button[title="下载"]').click()
+      await c.getByText('下载操作已完成').click()
+      await check(c)
+      await c.getByRole('button', { name: '语音频道' }).click()
+      await c.getByText('3 / 3').waitFor()
+      await c.mouse.move(2, 2)
+      await delay(500)
+      await c.screenshot({ path: '.tools/trio.png' })
+      for (const p of [a, b]) {
+        await p.locator('footer').getByText('共享画面').click()
+        await p.getByText('选择窗口').click()
+        await p.locator('footer').getByText('停止共享').waitFor()
+      }
+      await c.waitForFunction(() => document.querySelectorAll('.watch').length === 2)
+      for (const name of ['North', 'West']) {
+        await c.locator('.member').filter({ hasText: name }).getByText('观看直播').click()
+        await c.waitForFunction(
+          () =>
+            document.querySelector('video')?.videoWidth === 640 &&
+            document.querySelectorAll('audio').length === 2,
+        )
+        await delay(1000)
+        assert.equal(await c.locator('audio:not([muted])').count(), 2)
+        assert.equal(await c.locator('video').count(), 1)
+      }
+      await c.getByText('停止观看', { exact: true }).click()
+      await c.waitForFunction(
+        () => !document.querySelector('video') && document.querySelectorAll('audio').length === 1,
+      )
+      console.log('two streams switched; mic stayed subscribed')
+      await b.getByRole('button', { name: '离开频道' }).click()
+      await b.getByRole('button', { name: '重新加入' }).waitFor()
+      assert.equal(await b.locator('input[type=password]').count(), 0)
+      const saved = await b.evaluate(async () => {
+        const db = await new Promise((resolve) => {
+          const req = indexedDB.open('squadhub-device')
+          req.onsuccess = () => resolve(req.result)
+        })
+        const entry = await new Promise((resolve) => {
+          const req = db.transaction('account').objectStore('account').get('last')
+          req.onsuccess = () => resolve(req.result)
+        })
+        db.close()
+        return [
+          entry.type,
+          entry.aes.extractable,
+          entry.bytes.byteLength > 0,
+          JSON.stringify(localStorage),
+        ]
+      })
+      assert.deepEqual(saved.slice(0, 3), ['web', false, true])
+      assert.equal(saved[3].includes(Members.West), false)
+      await b.route('**/api/join', (route) => route.fulfill({ status: 503, body: '服务暂时不可用' }))
+      await b.reload()
+      await b.getByRole('alert').waitFor()
+      await b.getByRole('button', { name: '重新加入' }).waitFor()
+      await b.unroute('**/api/join')
+      await b.reload()
+      await b.getByRole('button', { name: '开麦', exact: true }).waitFor({ timeout: 24000 })
+      assert.equal(await b.locator('.me b').innerText(), 'West')
+      await b.getByRole('button', { name: '用户设置' }).click()
+      assert.equal(await b.locator('#effects').inputValue(), '29')
+      assert.equal(
+        await b.getByRole('switch', { name: '直播与观看' }).getAttribute('aria-checked'),
+        'false',
+      )
+      await b.getByRole('button', { name: '本机', exact: true }).click()
+      await b.getByRole('button', { name: '忘记此设备' }).click()
+      await b.getByRole('button', { name: '确认忘记并离开' }).click()
+      await b.getByRole('button', { name: '加入小队' }).waitFor()
+      await b.reload()
+      await b.getByRole('button', { name: '加入小队' }).waitFor()
+      assert.equal(await b.locator('input[type=password]').inputValue(), '')
+      await c.getByRole('button', { name: '离开频道' }).click()
+      await c.getByRole('button', { name: '重新加入' }).waitFor()
+      await c.route('**/api/join', (route) => route.fulfill({ status: 401, body: 'invalid' }))
+      await c.reload()
+      await c.getByText(/密钥已失效/).waitFor()
+      await c.unroute('**/api/join')
+      await c.reload()
+      await c.getByRole('button', { name: '加入小队' }).waitFor()
+      console.log(
+        'audio cues, level and mute verified; auto join, offline retry, forget and invalid key verified',
+      )
+    } catch (e) {
+      for (const p of pages) console.log((await p.locator('body').innerText()).slice(-280))
+      throw e
+    }
+  },
+)
