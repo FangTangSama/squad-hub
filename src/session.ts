@@ -30,6 +30,7 @@ export class Session {
   channels: Channel[] = []
   remembered = false
   switching = false
+  installing = false
   closed = false
   syncing = true
   updateAvailable = false
@@ -174,7 +175,7 @@ export class Session {
     if (!this.closed) this.updateTimer = window.setTimeout(() => void this.poll(), delay)
   }
   async move(id: string, firstToken?: string) {
-    if (this.switching || this.closed || (id === this.voiceId && !this.voice.closed)) return false
+    if (this.installing || this.switching || this.closed || (id === this.voiceId && !this.voice.closed)) return false
     const target = this.channels.find((c) => c.kind === 'voice' && c.id === id)
     if (id && !target) return false
     this.switching = true

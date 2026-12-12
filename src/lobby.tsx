@@ -28,6 +28,7 @@ import type { Channel } from './session'
 import { keyName } from './keys'
 import { Avatar, Stars, Planet, theme } from './art'
 import { Modal } from './options'
+import { ClientUpdate } from './updates'
 
 export function Player({ v }: { v: Voice }) {
   const video = useRef<HTMLVideoElement>(null),
@@ -331,6 +332,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
           </>
         )}
       </div>
+      <ClientUpdate />
       {session.updateAvailable && (
         <button
           className="webUpdate"

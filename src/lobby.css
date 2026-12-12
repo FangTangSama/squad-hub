@@ -343,6 +343,25 @@
   color: #c0c8ff;
   background: #6570ff30;
 }
+.clientUpdate {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 9px;
+  background: #26283b;
+  color: #d9dcff;
+  font-size: 12px;
+}
+.clientUpdate button {
+  background: #5056bb;
+  color: white;
+  padding: 8px;
+  font-size: 13px;
+}
+.clientUpdate button:disabled {
+  opacity: .7;
+}
 .webUpdate {
   flex: none;
   margin: 6px 10px;

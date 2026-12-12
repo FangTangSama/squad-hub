@@ -7,6 +7,7 @@ import { API, message, RequestError } from './files'
 import { saveLogin, getLogin, forgetLogin, preference, type Login } from './device'
 import { chimes } from './cues'
 import { World } from './art'
+import { ClientUpdate, UpdateContext, useWindowsUpdate } from './updates'
 import mark from '../mark.svg'
 
 export type HubProps = {
@@ -127,6 +128,7 @@ function SignIn({
                 {error}
               </p>
             )}
+            <ClientUpdate />
             <button className="primary full" disabled={busy}>
               {busy ? '正在连接…' : quick ? '重新加入' : '加入小队'}
               {busy ? <LoaderCircle className="spin" /> : <ArrowRight />}
@@ -167,6 +169,7 @@ function SignIn({
 
 export function Account({ children }: { children: (props: HubProps) => ReactNode }) {
   const [session, setSession] = useState<Session>()
+  const updates = useWindowsUpdate(session)
   const [saved, setSaved] = useState<Login>()
   const [busy, setBusy] = useState(true),
     [error, setError] = useState('')
@@ -181,6 +184,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
 
   async function clear() {
     await forgetLogin()
+    updates.select('')
     setSaved(undefined)
   }
   async function enter(url: string, key: string, remember: boolean, restoring = false) {
@@ -189,7 +193,9 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
     let current: Session | undefined
     try {
       const api = new API(url, key)
+      updates.select(api.base)
       const profile = await api.join()
+      if (!(await updates.allowed(profile.minClient))) return
       current = new Session(api, profile, () => tick((n) => n + 1), notice)
       await current.start()
       if (current.closed) throw Error('连接已关闭')
@@ -206,7 +212,8 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
         }
       } else if (!remember) {
         try {
-          await clear()
+          await forgetLogin()
+          setSaved(undefined)
         } catch {
           notice('未保存这次的密钥，旧登录信息可能仍在本机')
         }
@@ -269,18 +276,25 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
   })
 
   return (
-    <>
-      {session ? (
-        children({ session, leave, forget, notice })
-      ) : (
-        <SignIn {...{ saved, busy, error, enter, forget }} />
+    <UpdateContext.Provider value={updates}>
+      <div style={{ display: 'contents' }} inert={updates.installing}>
+        {session ? (
+          children({ session, leave, forget, notice })
+        ) : (
+          <SignIn {...{ saved, busy, error, enter, forget }} />
+        )}
+      </div>
+      {updates.installing && (
+        <div className="toast" role="status">
+          正在下载并验证签名，安装后将重启…
+        </div>
       )}
-      {toast && (
+      {toast && !updates.installing && (
         <button className="toast" role="status" onClick={() => notice('')}>
           {toast}
           <X />
         </button>
       )}
-    </>
+    </UpdateContext.Provider>
   )
 }

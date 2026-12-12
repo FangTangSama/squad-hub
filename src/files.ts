@@ -14,6 +14,7 @@ export type Stored = {
 }
 export type Profile = {
   serverVersion?: string
+  minClient?: string
   user: string
   members: string[]
   token: string
