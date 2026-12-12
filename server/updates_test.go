@@ -1,12 +1,77 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"squadhub/internal/release"
 	"strings"
 	"testing"
 )
+
+func TestOwnerUpload(t *testing.T) {
+	old := serverVersion
+	serverVersion = "0.4.0"
+	t.Cleanup(func() { serverVersion = old })
+	x := setupChannels(t)
+	x.release = t.TempDir()
+	pack := func(extra string) []byte {
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		for name, content := range map[string]string{"version.txt": "0.4.1", "squadhub": "hub", "livekit-server": "lk", installer: "win", extra: "sig"} {
+			f, err := z.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprint(f, content)
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	post := func(user, path string, data []byte, broken bool, want int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "https://mac.test.ts.net/api/admin/updates/"+path, bytes.NewReader(data))
+		r.Header.Set("Authorization", "Bearer "+x.Members[user])
+		if !broken {
+			r.Header.Set("X-SHA256", fmt.Sprintf("%x", sha256.Sum256(data)))
+		}
+		w := httptest.NewRecorder()
+		x.handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d", user, path, w.Code)
+		}
+	}
+	bundle := pack(installer + ".sig")
+	post("West", "0.4.1", bundle, false, 403)
+	post("North", "0.4.0", bundle, false, 409)
+	post("North", "0.4.1", bundle, true, 400)
+	post("North", "0.4.1", pack("../launcher"), false, 400)
+	post("North", "0.4.2", bundle, false, 400)
+	post("North", "0.4.1", bundle, false, 202)
+	post("North", "0.4.1", bundle, false, 409)
+	post("West", "0.4.1/now", nil, false, 403)
+	post("North", "0.4.2/now", nil, false, 409)
+	post("North", "0.4.1/now", nil, false, 202)
+	pending := filepath.Join(x.dir, "pending")
+	if release.Text(pending, "force") != "0.4.1" {
+		t.Fatal("missing override")
+	}
+	if err := release.Extract(pending, t.TempDir(), "0.4.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pending, "release.zip"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if release.Extract(pending, t.TempDir(), "0.4.1") == nil {
+		t.Fatal("staging corruption")
+	}
+}
 
 func TestWindowsFeed(t *testing.T) {
 	x := setupChannels(t)

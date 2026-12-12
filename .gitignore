@@ -1,7 +1,7 @@
 .tools/
 node_modules/
 dist/
-release/
+/release/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/icons/android/

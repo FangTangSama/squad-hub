@@ -221,6 +221,12 @@ func (h *hub) routes() http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
+		if h.release != "" && r.URL.Path != "/health/ready" {
+			if _, err := os.Stat(filepath.Join(h.dir, "maintenance")); !os.IsNotExist(err) {
+				http.Error(w, "服务更新中，请稍后重试", http.StatusServiceUnavailable)
+				return
+			}
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/media/") {
 			o := r.Header.Get("Origin")
 			if slices.Contains([]string{"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:5173"}, o) {
