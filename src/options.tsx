@@ -169,6 +169,45 @@ function Shortcuts({ keys }: { keys: Hotkeys }) {
   )
 }
 
+function GameDetection({ session }: { session: Session }) {
+  const [names, setNames] = useState(session.games)
+  const [busy, wait] = useState(false)
+  const [error, fail] = useState('')
+  async function save(enabled: boolean) {
+    wait(true)
+    fail('')
+    try {
+      await session.configureGames(enabled, names)
+      setNames(session.games)
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e))
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <>
+      <div className="line setting">
+        <strong>自动识别游戏</strong>
+        <Switch label="自动识别游戏" active={session.autoGames} disabled={busy}
+          change={() => void save(!session.autoGames)} />
+      </div>
+      <p>匹配前台游戏时自动启用悬浮窗和游戏模式。切走后沿用上方手动开关。只在本机比对程序名。</p>
+      {session.autoGames && (
+        <label className="gameList">
+          游戏程序名，用逗号或换行分隔
+          <textarea aria-label="游戏程序名" rows={3} value={names} disabled={busy}
+            onChange={(e) => setNames(e.currentTarget.value)} />
+          <button type="button" disabled={busy || names === session.games} onClick={() => void save(true)}>
+            保存游戏列表
+          </button>
+        </label>
+      )}
+      {error && <p role="alert" className="error">{error}</p>}
+    </>
+  )
+}
+
 export function Settings({
   session,
   leave,
@@ -276,11 +315,12 @@ export function Settings({
                 <strong>游戏模式</strong>
                 <Switch
                   label="游戏模式"
-                  active={session.gameMode}
-                  change={() => session.setGameMode(!session.gameMode)}
+                  active={session.manualMode}
+                  change={() => session.setGameMode(!session.manualMode)}
                 />
               </div>
               <p>窗口退到后台时暂停观看画面、聊天视频和界面动画，保留语音和自己发出的直播。回到窗口后恢复直播画面。</p>
+              <GameDetection session={session} />
             </>
           )}
           {session.profile.owner && <ServerUpdate session={session} />}

@@ -3,6 +3,8 @@ import { chimes } from './cues'
 import { preference } from './device'
 import { windows } from './audio'
 import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { defaultGames, parseGames } from './games'
 import { speakingNames, SpeakerQueue } from './speakers'
 import { API, type Profile, message, RequestError } from './files'
 import { Hotkeys } from './keys'
@@ -41,14 +43,59 @@ export class Session {
   updateAvailable = false
   keys: Hotkeys
   overlay = windows && preference('squadhub.overlay') === 'true'
-  gameMode = windows && preference('squadhub.gameMode') === 'true'
+  manualMode = windows && preference('squadhub.gameMode') === 'true'
+  autoGames = windows && preference('squadhub.autoGames') === 'true'
+  games = preference('squadhub.games') || defaultGames.join(', ')
+  private gameListener?: UnlistenFn
+  private detected = false
+  private gameChanges = Promise.resolve()
+  get gameMode() {
+    return this.manualMode || this.detected
+  }
+  private onGame(active: boolean) {
+    if (this.closed || this.detected === active) return
+    this.detected = active
+    this.syncOverlay()
+    this.applyGameMode()
+  }
+  configureGames(enabled: boolean, names: string) {
+    const change = this.gameChanges.then(async () => {
+      if (!windows || this.closed) return
+      const games = enabled ? parseGames(names) : []
+      if (!this.gameListener && enabled) {
+        this.gameListener = await listen<boolean>('squad-game', ({ payload }) => {
+          if (this.autoGames) this.onGame(payload)
+        })
+      }
+      if (this.closed) return
+      this.autoGames = enabled
+      this.onGame(false)
+      try {
+        await invoke('watch_games', { games })
+      } catch (e) {
+        this.autoGames = false
+        preference('squadhub.autoGames', 'false')
+        this.onGame(false)
+        this.refresh()
+        throw e
+      }
+      if (enabled) {
+        this.games = games.join(', ')
+        preference('squadhub.games', this.games)
+      }
+      preference('squadhub.autoGames', String(enabled))
+      this.refresh()
+    })
+    this.gameChanges = change.catch(() => {})
+    return change
+  }
   private background = false
   get saving() {
-    return this.gameMode && this.background
+    return this.detected || (this.manualMode && this.background)
   }
   setGameMode(enabled: boolean) {
-    this.gameMode = windows && enabled
-    preference('squadhub.gameMode', String(this.gameMode))
+    this.manualMode = windows && enabled
+    preference('squadhub.gameMode', String(this.manualMode))
     this.applyGameMode()
   }
   setBackground(value: boolean) {
@@ -137,7 +184,7 @@ export class Session {
   syncOverlay() {
     if (!windows) return
     const room = this.voice.room
-    const visible = this.overlay && this.voiceId && !this.closed && !this.switching &&
+    const visible = (this.overlay || this.detected) && this.voiceId && !this.closed && !this.switching &&
       room.state === ConnectionState.Connected
     this.speakers.update(visible ? speakingNames(this.profile.members, room.remoteParticipants) : null)
   }
@@ -238,6 +285,13 @@ export class Session {
     if (room) await this.move(room, room === 'lobby' ? this.profile.token : undefined)
     if (this.closed) throw Error('连接已关闭')
     await this.keys.start()
+    if (this.autoGames) {
+      try {
+        await this.configureGames(true, this.games)
+      } catch (e) {
+        this.notice('游戏识别未启用 · ' + message(e))
+      }
+    }
     this.syncing = false
     void this.poll()
     void this.pollPaths()
@@ -424,8 +478,13 @@ export class Session {
     clearTimeout(this.pathsTimer)
     clearTimeout(this.maintenanceTimer)
     this.stop.abort()
+    const stopGames = this.gameChanges.then(async () => {
+      if (!this.gameListener) return
+      this.gameListener()
+      await invoke('watch_games', { games: [] })
+    })
     for (const upload of this.uploads.values()) upload.abort()
     this.refresh()
-    await Promise.allSettled([this.keys.dispose(), this.voice.leave(), this.bus.disconnect()])
+    await Promise.allSettled([stopGames, this.keys.dispose(), this.voice.leave(), this.bus.disconnect()])
   }
 }
