@@ -4,14 +4,17 @@
 mod audio;
 #[cfg(windows)]
 mod login;
+#[cfg(windows)]
+mod updates;
 
 fn main() {
     let app = tauri::Builder::default();
     #[cfg(windows)]
-    let app = app.on_page_load(|_, _| audio::stop_audio())
+    let app = app.plugin(tauri_plugin_updater::Builder::new().build())
+        .on_page_load(|_, _| audio::stop_audio())
         .invoke_handler(tauri::generate_handler![
             audio::audio_windows, audio::start_audio, audio::stop_audio,
-            login::seal_login, login::open_login
+            login::seal_login, login::open_login, updates::windows_update
         ]);
     app
         .plugin(tauri_plugin_dialog::init())
