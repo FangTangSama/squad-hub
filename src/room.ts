@@ -10,6 +10,9 @@ import { isTauri } from '@tauri-apps/api/core'
 import { Soundboard } from './board'
 import { gameTrack } from './audio'
 import { chimes } from './cues'
+import { preference } from './device'
+import { Screen } from './screen'
+import type { Priority } from './quality'
 
 export const presets = [
   { width: 2560, height: 1440, fps: 60, mbps: 25 },
@@ -30,6 +33,16 @@ export class Voice {
   private wanted = false
   private micQueue = Promise.resolve()
   private capturing = false
+  private screen?: Screen
+  priority: Priority = preference('squadhub.priority') === 'detail' ? 'detail' : 'motion'
+  get quality() {
+    return this.screen?.quality
+  }
+  setPriority(priority: Priority) {
+    this.priority = priority
+    preference('squadhub.priority', priority)
+    this.refresh()
+  }
   private nativeStop?: () => void
   private playback = new Map<string, HTMLMediaElement>()
   board: Soundboard
@@ -289,16 +302,20 @@ export class Voice {
       const blocked = !pid && surface !== 'browser' && !(restrict && settings?.restrictOwnAudio === true)
       const allowSound = withSound && sound && !blocked
       if (!allowSound) sound?.stop()
-      video.contentHint = 'motion'
-      video.onended = () => void this.stopShare()
-      await this.room.localParticipant.publishTrack(video, {
+      const screen = new Screen(video, presets[index], this.priority, () => void this.stopShare())
+      this.screen = screen
+      await this.room.localParticipant.publishTrack(screen.track, {
         source: ScreenShare,
         videoCodec: 'h264',
         simulcast: false,
         backupCodec: false,
-        degradationPreference: 'maintain-framerate',
-        screenShareEncoding: { maxBitrate: mbps * 1e6, maxFramerate: fps },
+        degradationPreference: 'maintain-resolution',
+        screenShareEncoding: { maxBitrate: mbps * 1e6, maxFramerate: screen.quality.current.fps },
       })
+      screen.start(
+        () => this.room.localParticipant.getTrackPublication(ScreenShare)?.videoTrack?.sender,
+        this.refresh,
+      )
       if (allowSound && video.readyState === 'live') {
         await this.room.localParticipant.publishTrack(sound, {
           source: ScreenShareAudio,
@@ -321,6 +338,8 @@ export class Voice {
     }
   }
   async stopShare() {
+    this.screen?.close()
+    this.screen = undefined
     this.nativeStop?.()
     this.nativeStop = undefined
     const p = this.room.localParticipant
@@ -341,6 +360,8 @@ export class Voice {
     chimes.deaf = false
     this.joined = false
     this.board.dispose()
+    this.screen?.close()
+    this.screen = undefined
     this.nativeStop?.()
     this.nativeStop = undefined
     this.closed = true
