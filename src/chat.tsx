@@ -12,6 +12,9 @@ import {
   X,
 } from 'lucide-react'
 import { Avatar } from './art'
+import { invoke } from '@tauri-apps/api/core'
+import { windows } from './audio'
+import { fragments } from './chatText'
 import type { Session, Channel } from './session'
 import { message } from './files'
 
@@ -210,7 +213,23 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                     </div>
                   )}
                   <div className="postText">
-                    {m.text}
+                    {fragments(m.text).map(({ text, href }, index) =>
+                      href ? (
+                        <a
+                          key={index}
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => {
+                            if (!windows) return
+                            e.preventDefault()
+                            void invoke('open_chat_link', { address: href }).catch((e) => fail(message(e)))
+                          }}
+                        >
+                          {text}
+                        </a>
+                      ) : text,
+                    )}
                     {!!m.edited && <small>已编辑</small>}
                   </div>
                   {m.reactions.length > 0 && (

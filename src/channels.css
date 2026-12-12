@@ -415,6 +415,14 @@ header h2 b {
 .post:hover > time {
   visibility: visible;
 }
+.postText a {
+  color: #87caff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.postText a:hover {
+  color: #c6e5ff;
+}
 .postText {
   white-space: pre-wrap;
   line-height: 1.6;
