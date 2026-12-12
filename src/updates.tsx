@@ -80,6 +80,81 @@ export function useWindowsUpdate(session?: Session) {
 
 export const UpdateContext = createContext<ReturnType<typeof useWindowsUpdate> | null>(null)
 
+type ReleaseState = { current: string; pending: string; result: string }
+
+export function ServerUpdate({ session }: { session: Session }) {
+  const [state, setState] = useState<ReleaseState>()
+  const [confirm, setConfirm] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let stopped = false
+    async function read() {
+      try {
+        const res = await session.api.request(
+          '/api/admin/updates',
+          'GET',
+          {},
+          undefined,
+          AbortSignal.timeout(8000),
+        )
+        const info: ReleaseState = await res.json()
+        if (!stopped) setState(info)
+      } catch {
+        if (!stopped) setState(undefined)
+      }
+    }
+    void read()
+    const timer = window.setInterval(read, 10000)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+    }
+  }, [session])
+  if (!state) return null
+  async function install() {
+    if (!state?.pending || busy) return
+    if (confirm !== state.pending) {
+      setConfirm(state.pending)
+      setMessage('')
+      return
+    }
+    setBusy(true)
+    try {
+      await session.api.request(
+        '/api/admin/updates/' + encodeURIComponent(confirm) + '/now',
+        'POST',
+        {},
+        undefined,
+        AbortSignal.timeout(10000),
+      )
+      setMessage('已通知启动器，服务即将重启')
+    } catch {
+      setMessage('更新请求未确认，请检查服务状态')
+      setBusy(false)
+    }
+    setConfirm('')
+  }
+  return (
+    <div className="clientUpdate">
+      <strong>Mac 服务端 {state.current}</strong>
+      {state.pending ? (
+        <>
+          <span>{state.pending} 已就绪，所有人离线后自动安装。</span>
+          {confirm === state.pending && <span role="alert">立即更新会中断所有人的语音、直播和传输。</span>}
+          <button disabled={busy} onClick={() => void install()}>
+            {confirm === state.pending ? '确认中断并更新' : '立即更新'}
+          </button>
+          {confirm === state.pending && <button onClick={() => setConfirm('')}>继续等待</button>}
+        </>
+      ) : (
+        <span>{state.result || '没有待安装的版本'}</span>
+      )}
+      {message && <span role="status">{message}</span>}
+    </div>
+  )
+}
+
 export function ClientUpdate({ settings = false }: { settings?: boolean }) {
   const u = useContext(UpdateContext)
   if (!windows || !u || !(settings || u.minimum || u.latest)) return null

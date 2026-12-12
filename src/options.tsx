@@ -4,7 +4,7 @@ import { chimes, groups, type Effects, type Group } from './cues'
 import { desktop } from './room'
 import { actions, labels, defaults, keyName, type Action, type Hotkeys } from './keys'
 import type { Session } from './account'
-import { ClientUpdate } from './updates'
+import { ClientUpdate, ServerUpdate } from './updates'
 
 export function Modal({
   title,
@@ -260,6 +260,7 @@ export function Settings({
       {page === 'device' && (
         <div className="settingsPage" key="device">
           <ClientUpdate settings />
+          {session.profile.owner && <ServerUpdate session={session} />}
           <label className="line setting">
             <strong>直播优先</strong>
             <select
