@@ -76,6 +76,7 @@ export class Quality {
   warning = false
   private low = 0
   private high = 0
+  private rate?: number
 
   constructor(tiers: Tier[]) {
     this.tiers = tiers
@@ -85,6 +86,7 @@ export class Quality {
   }
   reset() {
     this.low = this.high = 0
+    this.rate = undefined
     this.warning = false
     this.reason = 'none'
   }
@@ -97,6 +99,7 @@ export class Quality {
     }
     const { fps, height } = this.current
     const hungry = s.available != null && s.available < 0.04 * height * height * (16 / 9) * fps
+    this.rate = this.rate == null ? s.bitrate : 0.8 * this.rate + 0.2 * s.bitrate
     const lowFps = s.fps < fps * 0.75 && (s.sourceFps == null || s.sourceFps >= fps * 0.75)
     this.reason = s.reason !== 'none' ? s.reason : hungry ? 'bandwidth' : lowFps ? 'other' : 'none'
     this.low = this.reason !== 'none' ? this.low + 1 : 0
@@ -108,11 +111,13 @@ export class Quality {
     }
     const next = this.tiers[this.index - 1]
     if (!next) return false
-    // Require 15 healthy seconds and 30% margin over both the current traffic
-    // and the estimated cost of the next tier. Missing estimates never promote.
-    const budget = Math.max(s.bitrate, 0.04 * next.height ** 2 * (16 / 9) * next.fps)
+    // The 190 kbps Chrome loopback recovery saw 25-30 fps and bursty keyframes.
+    // A 90% FPS gate plus 30% over instantaneous traffic blocked recovery.
+    // Require 15 seconds at >=80% FPS, 15% over smoothed traffic and 30% over
+    // the next tier's budget (0.04 bits/pixel/frame for a 16:9 reference).
+    const budget = Math.max(1.15 * this.rate, 1.3 * 0.04 * next.height ** 2 * (16 / 9) * next.fps)
     this.high =
-      this.reason === 'none' && s.fps >= fps * 0.9 && s.available != null && s.available >= 1.3 * budget
+      this.reason === 'none' && s.fps >= fps * 0.8 && s.available != null && s.available >= budget
         ? this.high + 1
         : 0
     if (this.high < 15) return false

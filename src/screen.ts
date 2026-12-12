@@ -13,6 +13,14 @@ type FrameIO = {
 // Capture constraints are requests. A resized window or an odd input can still
 // miss the tier. Normalize before encoding, never by relabelling a decoded frame.
 function normalize(source: MediaStreamTrack, quality: Quality, signal: AbortSignal, fail: () => void) {
+  const initial = source.getSettings()
+  let aspect = initial.width && initial.height ? initial.width / initial.height : 0
+  function outputSize(w: number, h: number) {
+    // Applying constraints can round both axes. Reuse the original aspect
+    // through those small errors, but follow a real window resize immediately.
+    if (!aspect || Math.abs(w - h * aspect) > 2 + aspect) aspect = w / h
+    return dimensions(aspect, 1, quality.current.height)
+  }
   const { MediaStreamTrackProcessor: Processor, MediaStreamTrackGenerator: Generator } = window as FrameIO
   if (Processor && Generator && typeof VideoFrame !== 'undefined') {
     const input = new Processor({ track: source })
@@ -27,7 +35,7 @@ function normalize(source: MediaStreamTrack, quality: Quality, signal: AbortSign
           return
         }
         last = frame.timestamp
-        const size = dimensions(frame.displayWidth, frame.displayHeight, height)
+        const size = outputSize(frame.displayWidth, frame.displayHeight)
         if (size.width === frame.displayWidth && height === frame.displayHeight) {
           controller.enqueue(frame)
           return
@@ -58,7 +66,6 @@ function normalize(source: MediaStreamTrack, quality: Quality, signal: AbortSign
   const ctx = canvas.getContext('2d')
   if (!ctx || !canvas.captureStream || !video.requestVideoFrameCallback)
     throw Error('此浏览器不支持直播画质分档，请使用新版 Chrome 或 Edge')
-  const initial = source.getSettings()
   Object.assign(canvas, dimensions(initial.width || 16, initial.height || 9, quality.current.height))
   let last = -Infinity
   let callback: number
@@ -67,7 +74,7 @@ function normalize(source: MediaStreamTrack, quality: Quality, signal: AbortSign
     const { height, fps } = quality.current
     if (video.videoHeight && now - last >= 900 / fps) {
       last = now
-      const size = dimensions(video.videoWidth, video.videoHeight, height)
+      const size = outputSize(video.videoWidth, video.videoHeight)
       if (canvas.width !== size.width || canvas.height !== height) Object.assign(canvas, size)
       ctx!.drawImage(video, 0, 0, size.width, height)
     }
