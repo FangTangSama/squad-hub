@@ -25,7 +25,7 @@ func TestLocalRelease(t *testing.T) {
 	}
 	root, _ := filepath.Abs("../../..")
 	hub := filepath.Join(root, ".tools", "hub-042.exe")
-	next := filepath.Join(root, ".tools", "hub-043.exe")
+	next := filepath.Join(root, ".tools", "hub-051.exe")
 	lk := filepath.Join(root, ".tools", "lkwin", "livekit-server.exe")
 	for _, port := range []string{"7460", "7880", "7881"} {
 		l, err := net.Listen("tcp4", "127.0.0.1:"+port)
@@ -47,10 +47,16 @@ func TestLocalRelease(t *testing.T) {
 	cfgBytes, e := os.ReadFile(filepath.Join(dir, "hub.json"))
 	must(e)
 	must(json.Unmarshal(cfgBytes, &cfg))
+	linked := os.Getenv("SQUAD_NSIS_TEST") == "1"
 	pack := func(v, bin string) []byte {
 		var b bytes.Buffer
 		z := zip.NewWriter(&b)
-		for name, path := range map[string]string{"squadhub": bin, "livekit-server": lk, "version.txt": "", "SquadHub-setup.exe": "", "SquadHub-setup.exe.sig": ""} {
+		installer, signature := "", ""
+		if linked && v != "0.5.2" {
+			installer = filepath.Join(root, ".tools", "nsis-"+v, "SquadHub-setup.exe")
+			signature = installer + ".sig"
+		}
+		for name, path := range map[string]string{"squadhub": bin, "livekit-server": lk, "version.txt": "", "SquadHub-setup.exe": installer, "SquadHub-setup.exe.sig": signature} {
 			w, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
 			must(err)
 			if path == "" {
@@ -95,11 +101,12 @@ func TestLocalRelease(t *testing.T) {
 	}
 	until("0.4.2")
 	t.Log("bootstrap OK")
+	credential := cfg.Members["Owner"]
 	upload := func(v string, data []byte) {
 		req, err := http.NewRequest("POST", "http://127.0.0.1:7460/api/admin/updates/"+v, bytes.NewReader(data))
 		must(err)
 		req.Header.Set("X-SHA256", fmt.Sprintf("%x", sha256.Sum256(data)))
-		req.Header.Set("Authorization", "Bearer "+cfg.Members["Owner"])
+		req.Header.Set("Authorization", "Bearer "+credential)
 		res, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 		must(err)
 		res.Body.Close()
@@ -145,8 +152,24 @@ func TestLocalRelease(t *testing.T) {
 		}
 		must(cmd.Wait())
 	}
-	withMember("0.4.2", "0.4.3", "wait", pack("0.4.3", next))
-	until("0.4.3")
+	withMember("0.4.2", "0.5.1", "wait", pack("0.5.1", next))
+	until("0.5.1")
+	runNode := func(file string) {
+		cmd := exec.CommandContext(ctx, "node", filepath.Join(root, "tests", file), dir)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "SQUAD_LINKED_TEST=1")
+		cmd.Stdout = os.Stdout
+		must(cmd.Run())
+	}
+	if linked {
+		runNode("windows-update.mjs")
+	}
+	runNode("role-handover.mjs")
+	credential = release.Text(dir, "fixture-publisher")
+	if len(credential) != 64 {
+		t.Fatal("missing disposable publisher credential")
+	}
+	t.Log("role handover completed; only the publisher can upload")
 	t.Log("transfer deferred upgrade, open microphone did not block it, muted and text-only rejoin verified")
 	for _, name := range required {
 		if _, err := os.Stat(filepath.Join(dir, "versions", "0.4.2", "backup", name)); err != nil {
@@ -157,16 +180,16 @@ func TestLocalRelease(t *testing.T) {
 	// downloaded or foreign program in a crash fixture.
 	crash, err := os.Executable()
 	must(err)
-	withMember("0.4.3", "0.4.4", "deadline", pack("0.4.4", crash))
-	until("0.4.3")
-	if release.Text(dir, "last-update") != "0.4.4 更新失败，已回滚至 0.4.3" {
+	withMember("0.5.1", "0.5.2", "deadline", pack("0.5.2", crash))
+	until("0.5.1")
+	if release.Text(dir, "last-update") != "0.5.2 更新失败，已回滚至 0.5.1" {
 		t.Fatal("deadline rollback failed")
 	}
 	t.Log("five-minute and final-minute warnings, live camera deadline, rollback and muted voice rejoin verified")
 	must(os.Remove(filepath.Join(dir, "last-update")))
-	withMember("0.4.3", "0.4.4", "force", pack("0.4.4", crash))
-	until("0.4.3")
-	if release.Text(dir, "last-update") != "0.4.4 更新失败，已回滚至 0.4.3" {
+	withMember("0.5.1", "0.5.2", "force", pack("0.5.2", crash))
+	until("0.5.1")
+	if release.Text(dir, "last-update") != "0.5.2 更新失败，已回滚至 0.5.1" {
 		t.Fatal("missing rollback status")
 	}
 	t.Log("owner override triggered crash and automatic rollback; HTTP and LiveKit healthy")

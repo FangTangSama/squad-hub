@@ -21,11 +21,12 @@ const dir = mkdtempSync(resolve('.tools', 'nsis-test-'))
 const install = join(dir, 'installed')
 const exe = join(install, app + '.exe')
 const profile = join(dir, 'webview')
-const dist = join(dir, 'feed')
+const state = process.argv[2]
+const dist = state ? join(state, 'versions', '0.5.1') : join(dir, 'feed')
 const fixture = (v) => resolve('.tools', 'nsis-' + v, 'SquadHub-setup.exe')
 const hub = process.env.SQUAD_UPDATE_HUB_BIN || resolve('.tools/hub-next.exe')
 const lk = resolve('.tools/lkwin/livekit-server.exe')
-const url = 'http://127.0.0.1:17460'
+const url = state ? 'http://127.0.0.1:7460' : 'http://127.0.0.1:17460'
 const env = {
   ...process.env,
   TEST_EXE: exe,
@@ -67,15 +68,30 @@ assert.equal(
   '',
   'Pre-existing fixture found',
 )
-assert.ok(existsSync(fixture('0.4.0')) && existsSync(fixture('0.4.1')))
-mkdirSync(dist)
+assert.ok(existsSync(fixture('0.4.2')) && existsSync(fixture('0.5.1')))
+if (!state) mkdirSync(dist)
 const setup = join(dist, 'SquadHub-setup.exe')
-copyFileSync(fixture('0.4.1'), setup)
-copyFileSync(fixture('0.4.0') + '.sig', setup + '.sig')
-run(hub, ['-data', dir, '-init', 'Owner,Guest'])
-const key = JSON.parse(readFileSync(join(dir, 'hub.json'))).Members.Owner
+if (state) {
+  // Only the opt-in Go test passes its fresh, disposable launcher state.
+  assert.equal(process.env.SQUAD_LINKED_TEST, '1')
+  assert.equal(readFileSync(join(state, 'active'), 'utf8').trim(), '0.5.1')
+  assert.ok(readFileSync(setup).equals(readFileSync(fixture('0.5.1'))))
+  assert.ok(readFileSync(setup + '.sig').equals(readFileSync(fixture('0.5.1') + '.sig')))
+  const manifest = await (await fetch(url + '/updates/latest.json')).json()
+  assert.equal(manifest.version, '0.5.1')
+  const item = manifest.platforms['windows-x86_64']
+  assert.equal(item.url, url + '/updates/0.5.1/SquadHub-setup.exe')
+  const fetched = Buffer.from(await (await fetch(item.url)).arrayBuffer())
+  assert.ok(fetched.equals(readFileSync(fixture('0.5.1'))))
+  console.log('Manifest and signed installer match the uploaded ZIP')
+} else {
+  copyFileSync(fixture('0.5.1'), setup)
+  copyFileSync(fixture('0.4.2') + '.sig', setup + '.sig')
+  run(hub, ['-data', dir, '-init', 'Owner,Guest'])
+}
+const key = JSON.parse(readFileSync(join(state || dir, 'hub.json'))).Members.Owner
 const start = (f, args) => spawn(f, args, { env, windowsHide: true, stdio: 'ignore' })
-const servers = [
+const servers = state ? [] : [
   start(lk, ['--config', join(dir, 'livekit.yaml')]),
   start(hub, ['-data', dir, '-listen', '127.0.0.1:17460', '-release', dist]),
 ]
@@ -111,7 +127,7 @@ async function connect(attempts) {
 const version = (p) => p.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:app|version'))
 try {
   console.log('Isolated fixture', dir)
-  run(fixture('0.4.0'), ['/S', '/NS', '/D=' + install], { timeout: 60000 })
+  run(fixture('0.4.2'), ['/S', '/NS', '/D=' + install], { timeout: 60000 })
   assert.ok(existsSync(exe) && existsSync(join(install, 'WebView2Loader.dll')), 'unexpected NSIS destination')
   assert.ok(
     servers.every((s) => s.exitCode === null),
@@ -120,8 +136,8 @@ try {
   client = start(exe, [])
   const p = await connect(110)
   assert.ok(p, 'WebView2 not reachable')
-  assert.equal(await version(p), '0.4.0')
-  console.log('NSIS installed and running at 0.4.0')
+  assert.equal(await version(p), '0.4.2')
+  console.log('NSIS installed and running at 0.4.2')
   await p.locator('input[type=url]').fill(url)
   await p.locator('input[type=password]').fill(key)
   const click = (name) => p.getByRole('button', { name, exact: true }).click()
@@ -129,35 +145,38 @@ try {
     '**/api/join',
     async (r) => {
       const res = await r.fetch()
-      await r.fulfill({ response: res, json: { ...(await res.json()), minClient: '0.4.1' } })
+      await r.fulfill({ response: res, json: { ...(await res.json()), minClient: '0.5.1' } })
     },
     { times: 1 },
   )
   await click('加入小队')
-  await p.getByText(/必须更新至 0.4.1/).waitFor()
+  await p.getByText(/必须更新至 0.5.1/).waitFor()
   assert.equal(await p.locator('header').count(), 0)
   await click('加入小队')
-  const update = p.locator('.roster .clientUpdate').getByRole('button', { name: /下载安装 0.4.1/ })
+  const update = p.locator('.roster .clientUpdate').getByRole('button', { name: /下载安装 0.5.1/ })
   await update.waitFor()
   assert.ok(await update.isDisabled())
   console.log('Minimum gate, detection and in-call block passed')
   await click('离开频道')
-  await update.click()
-  await p
-    .locator('.roster')
-    .getByText(/签名校验或安装失败/)
-    .waitFor()
-  assert.equal(await version(p), '0.4.0')
-  console.log('Mismatched signature rejected')
-  copyFileSync(fixture('0.4.1') + '.sig', setup + '.sig')
+  if (!state) {
+    await update.click()
+    await p
+      .locator('.roster')
+      .getByText(/签名校验或安装失败/)
+      .waitFor()
+    assert.equal(await version(p), '0.4.2')
+    console.log('Mismatched signature rejected')
+    copyFileSync(fixture('0.5.1') + '.sig', setup + '.sig')
+  }
   await update.click()
   for (let i = 0; i < 100 && client.exitCode === null; i++) await sleep(250)
   assert.notEqual(client.exitCode, null, 'updater did not exit')
   driver = undefined
   const next = await connect(55)
+  assert.ok(next, 'restarted WebView2 not reachable')
   if (next) {
-    assert.equal(await version(next), '0.4.1')
-    console.log('Restarted WebView2 reports 0.4.1')
+    assert.equal(await version(next), '0.5.1')
+    console.log('Restarted WebView2 reports 0.5.1')
   }
   let detected = ''
   for (let i = 0; i < 30; i++) {
@@ -165,7 +184,7 @@ try {
     if (detected && !detected.startsWith(client.pid + ' ')) break
     await sleep(600)
   }
-  assert.match(detected, /^\d+ 0\.4\.1(\.0)?$/)
+  assert.match(detected, /^\d+ 0\.5\.1(\.0)?$/)
   console.log('Verified new process with installed product version', detected)
 } finally {
   await driver?.close().catch(() => {})

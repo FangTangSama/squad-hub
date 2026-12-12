@@ -62,7 +62,7 @@ if __name__ == "__main__":
             key = Path(temp) / "test.key"
             subprocess.run(CLI + ["signer", "generate", "--ci", "-w", str(key)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-            for v in ("0.4.0", "0.4.1"):
+            for v in ("0.4.2", "0.5.1"):
                 make(v, key, TOOLS / ("nsis-" + v), True)
     else:
         make(json.loads(Path("package.json").read_text())["version"],
