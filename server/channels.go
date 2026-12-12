@@ -177,8 +177,10 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		}
 		if user != h.Owner {
 			c.ListenOnly = slices.Contains(c.Listeners, user)
-			c.Members = nil
-			c.Listeners = nil
+			if !h.manager(user) || c.ListenOnly {
+				c.Members = nil
+				c.Listeners = nil
+			}
 		}
 		list = append(list, c)
 	}
@@ -186,7 +188,7 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "读取频道失败", 500)
 		return
 	}
-	respond(w, map[string]any{"serverVersion": serverVersion, "revision": s.revision, "channels": list})
+	respond(w, map[string]any{"serverVersion": serverVersion, "revision": s.revision, "channels": list, "roles": h.roleView(user)})
 }
 
 func (h *hub) voiceToken(w http.ResponseWriter, r *http.Request, user string) {
@@ -210,10 +212,7 @@ func (h *hub) voiceToken(w http.ResponseWriter, r *http.Request, user string) {
 }
 
 func (h *hub) manageChannel(w http.ResponseWriter, r *http.Request, user string) {
-	if user != h.Owner {
-		http.Error(w, "只有房主可以管理频道", 403)
-		return
-	}
+
 	var in struct {
 		Kind      string   `json:"kind"`
 		Name      string   `json:"name"`
@@ -227,6 +226,10 @@ func (h *hub) manageChannel(w http.ResponseWriter, r *http.Request, user string)
 	}
 	h.channels.Lock()
 	defer h.channels.Unlock()
+	if !h.manager(user) {
+		http.Error(w, "没有频道管理权限", 403)
+		return
+	}
 	id := r.PathValue("channel")
 	if id == "lobby" || id == "general" {
 		http.Error(w, "默认频道需要保留", 403)
@@ -237,6 +240,10 @@ func (h *hub) manageChannel(w http.ResponseWriter, r *http.Request, user string)
 		var ok bool
 		c, ok = h.permitted(w, r, user, "")
 		if !ok {
+			return
+		}
+		if user != h.Owner && slices.Contains(c.Listeners, user) {
+			http.Error(w, "听众不能编辑本频道", 403)
 			return
 		}
 		if r.Method == "DELETE" {
@@ -272,10 +279,13 @@ func (h *hub) manageChannel(w http.ResponseWriter, r *http.Request, user string)
 			}
 		}
 		slices.Sort(members)
+		if user != h.Owner && !slices.Contains(members, user) {
+			members = append(members, user)
+		}
 		rule.Members = members
 	}
 	for _, n := range in.Listeners {
-		if in.Kind != "voice" || n == user || h.Members[n] == "" || (in.Private && !slices.Contains(rule.Members, n)) {
+		if in.Kind != "voice" || n == user || n == h.Owner || h.Members[n] == "" || (in.Private && !slices.Contains(rule.Members, n)) {
 			http.Error(w, "无效的听众名单", 400)
 			return
 		}

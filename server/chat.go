@@ -134,7 +134,7 @@ func (h *hub) saveChat(w http.ResponseWriter, r *http.Request, user string, in c
 			http.Error(w, "消息不存在", 404)
 			return
 		}
-		if user != owner && r.Method != "POST" && !(r.Method == "DELETE" && user == h.Owner) {
+		if user != owner && r.Method != "POST" && !(r.Method == "DELETE" && h.manager(user)) {
 			http.Error(w, "无权修改这条消息", 403)
 			return
 		}

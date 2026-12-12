@@ -41,7 +41,7 @@ func (h *hub) updateRoutes(m *http.ServeMux) {
 		respond(w, map[string]string{"version": serverVersion})
 	})
 	m.HandleFunc("GET /api/admin/updates", h.auth(h.adminUpdate))
-	m.HandleFunc("POST /api/admin/updates/{version}", h.auth(h.adminUpdate))
+	m.HandleFunc("POST /api/admin/updates/{version}", h.publisherUpload)
 	m.HandleFunc("POST /api/admin/updates/{version}/now", h.auth(h.adminUpdate))
 	m.HandleFunc("GET /updates/latest.json", func(w http.ResponseWriter, r *http.Request) {
 		if h.release == "" {
@@ -90,7 +90,7 @@ func (h *hub) maintenance(w http.ResponseWriter, r *http.Request, user string) {
 			info["installAt"] = h.updates.drain.UnixMilli()
 		}
 	}
-	if user == h.Owner && r.URL.Path == "/api/admin/updates" {
+	if r.URL.Path == "/api/admin/updates" && user == h.Owner {
 		info["allowDuringVoice"] = true
 		info["activity"] = h.updates.observed
 		info["result"] = release.Text(h.dir, "last-update")
@@ -99,6 +99,8 @@ func (h *hub) maintenance(w http.ResponseWriter, r *http.Request, user string) {
 }
 
 func (h *hub) adminUpdate(w http.ResponseWriter, r *http.Request, user string) {
+	h.channels.Lock()
+	defer h.channels.Unlock()
 	if user != h.Owner || user == "" {
 		http.Error(w, "仅限房主", 403)
 		return
@@ -129,25 +131,45 @@ func (h *hub) adminUpdate(w http.ResponseWriter, r *http.Request, user string) {
 			return
 		}
 	} else {
-		if !h.updates.publish.TryLock() {
-			http.Error(w, "已有上传任务", 409)
+		http.Error(w, "仅限发布者", 403)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (h *hub) publisherUpload(w http.ResponseWriter, r *http.Request) {
+	if !h.authorizedPublisher(r) {
+		http.Error(w, "仅限已绑定的发布者", 403)
+		return
+	}
+	if h.release == "" || updateOrigin(r) == "" {
+		http.Error(w, "需要由启动器管理的小队服务", 503)
+		return
+	}
+	v := r.PathValue("version")
+	if !release.Newer(v, serverVersion) {
+		http.Error(w, "版本号必须递增", 409)
+		return
+	}
+	queued := filepath.Join(h.dir, "queued")
+	if !h.updates.publish.TryLock() {
+		http.Error(w, "已有上传任务", 409)
+		return
+	}
+	defer h.updates.publish.Unlock()
+	for _, dir := range []string{queued, filepath.Join(h.dir, "pending")} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			http.Error(w, "已有待安装版本", 409)
 			return
 		}
-		defer h.updates.publish.Unlock()
-		for _, dir := range []string{queued, filepath.Join(h.dir, "pending")} {
-			if _, err := os.Stat(dir); !os.IsNotExist(err) {
-				http.Error(w, "已有待安装版本", 409)
-				return
-			}
-		}
-		if r.ContentLength > release.MaxBytes {
-			http.Error(w, "发布包过大", 413)
-			return
-		}
-		if err := release.Queue(h.dir, v, r.Header.Get("X-SHA256"), r.Body); err != nil {
-			http.Error(w, "发布包校验或暂存失败", 400)
-			return
-		}
+	}
+	if r.ContentLength > release.MaxBytes {
+		http.Error(w, "发布包过大", 413)
+		return
+	}
+	if err := release.Queue(h.dir, v, r.Header.Get("X-SHA256"), r.Body); err != nil {
+		http.Error(w, "发布包校验或暂存失败", 400)
+		return
 	}
 	w.WriteHeader(http.StatusAccepted)
 }

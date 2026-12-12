@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -35,10 +37,18 @@ func TestOwnerUpload(t *testing.T) {
 		}
 		return b.Bytes()
 	}
+	key := strings.Repeat("a", 64)
+	sum := sha256.Sum256([]byte(key))
+	bind, _ := json.Marshal(map[string]any{"action": "bind", "target": "North", "confirm": true, "code": "SH1-" + hex.EncodeToString(sum[:])})
+	x.call(204, "North", "POST", "roles", string(bind))
 	post := func(user, path string, data []byte, broken bool, want int) {
 		t.Helper()
 		r := httptest.NewRequest("POST", "https://mac.test.ts.net/api/admin/updates/"+path, bytes.NewReader(data))
-		r.Header.Set("Authorization", "Bearer "+x.Members[user])
+		credential := x.Members[user]
+		if user == "Publisher" {
+			credential = key
+		}
+		r.Header.Set("Authorization", "Bearer "+credential)
 		if !broken {
 			r.Header.Set("X-SHA256", fmt.Sprintf("%x", sha256.Sum256(data)))
 		}
@@ -50,15 +60,16 @@ func TestOwnerUpload(t *testing.T) {
 	}
 	bundle := pack(installer + ".sig")
 	post("West", "0.4.1", bundle, false, 403)
-	post("North", "0.4.0", bundle, false, 409)
-	post("North", "0.4.1", bundle, true, 400)
-	post("North", "0.4.1", pack("../launcher"), false, 400)
-	post("North", "0.4.2", bundle, false, 400)
-	post("North", "0.4.1", bundle, false, 202)
+	post("North", "0.4.1", bundle, false, 403)
+	post("Publisher", "0.4.0", bundle, false, 409)
+	post("Publisher", "0.4.1", bundle, true, 400)
+	post("Publisher", "0.4.1", pack("../launcher"), false, 400)
+	post("Publisher", "0.4.2", bundle, false, 400)
+	post("Publisher", "0.4.1", bundle, false, 202)
 	if left := time.Until(deadline(filepath.Join(x.dir, "queued"))); left < 24*time.Hour-time.Minute || left > 24*time.Hour {
 		t.Fatal("expected a 24 hour deadline after the upload")
 	}
-	post("North", "0.4.1", bundle, false, 409)
+	post("Publisher", "0.4.1", bundle, false, 409)
 	post("West", "0.4.1/now", nil, false, 403)
 	post("North", "0.4.2/now", nil, false, 409)
 	post("North", "0.4.1/now", nil, false, 202)

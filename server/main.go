@@ -46,6 +46,7 @@ type hub struct {
 	db       *sql.DB
 	locks    [64]sync.Mutex
 	channels channelState
+	roles    roleState
 	updates  rollout
 	boot     string
 }
@@ -140,6 +141,9 @@ func loadHub(dir string) (*hub, error) {
 	if e == nil {
 		e = h.initChannels()
 	}
+	if e == nil {
+		e = h.loadRoles()
+	}
 	if e != nil {
 		h.db.Close()
 		return nil, e
@@ -194,6 +198,8 @@ func (h *hub) auth(fn memberHandler) http.HandlerFunc {
 func (h *hub) routes() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /api/join", h.auth(func(w http.ResponseWriter, r *http.Request, user string) {
+		h.channels.Lock()
+		defer h.channels.Unlock()
 		names := []string{}
 		for name := range h.Members {
 			names = append(names, name)
@@ -202,6 +208,7 @@ func (h *hub) routes() http.Handler {
 		respond(w, map[string]any{"serverVersion": serverVersion, "boot": h.boot, "minClient": minClient, "user": user, "members": names, "token": h.token(user, "squad", speaker),
 			"busToken": h.token(user, "squad-files", signalling), "owner": user == h.Owner, "storage": h.available()})
 	}))
+	m.HandleFunc("POST /api/roles", h.auth(h.setRole))
 	h.channelRoutes(m)
 	h.updateRoutes(m)
 	m.HandleFunc("GET /api/connections", h.auth(connectionPaths(tailStatus, time.Now)))
