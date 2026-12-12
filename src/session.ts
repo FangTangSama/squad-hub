@@ -1,6 +1,9 @@
 import { Room, RoomEvent, ConnectionState, ConnectionQuality, DisconnectReason } from 'livekit-client'
 import { chimes } from './cues'
 import { preference } from './device'
+import { windows } from './audio'
+import { invoke } from '@tauri-apps/api/core'
+import { speakingNames, SpeakerQueue } from './speakers'
 import { API, type Profile, message, RequestError } from './files'
 import { Hotkeys } from './keys'
 import { desktop, Voice } from './room'
@@ -37,6 +40,8 @@ export class Session {
   syncing = true
   updateAvailable = false
   keys: Hotkeys
+  overlay = windows && preference('squadhub.overlay') === 'true'
+  private speakers: SpeakerQueue
   drafts = new Map<string, string>()
   mediaDrafts = new Map<string, File>()
   uploads = new Map<string, AbortController>()
@@ -60,6 +65,7 @@ export class Session {
     private notice: (s: string) => void,
   ) {
     this.checkVersion(profile.serverVersion)
+    this.speakers = new SpeakerQueue((names) => invoke('speaker_overlay', { names }), notice)
     this.voice = new Voice(
       () => {
         this.checkVoice()
@@ -101,6 +107,19 @@ export class Session {
   }
   get current() {
     return this.channels.find((c) => c.id === this.voiceId)
+  }
+  setOverlay(enabled: boolean) {
+    this.overlay = windows && enabled
+    preference('squadhub.overlay', String(this.overlay))
+    this.syncOverlay()
+    this.refresh()
+  }
+  syncOverlay() {
+    if (!windows) return
+    const room = this.voice.room
+    const visible = this.overlay && this.voiceId && !this.closed && !this.switching &&
+      room.state === ConnectionState.Connected
+    this.speakers.update(visible ? speakingNames(this.profile.members, room.remoteParticipants) : null)
   }
   get online() {
     return this.bus.state === ConnectionState.Connected
@@ -172,6 +191,7 @@ export class Session {
     this.refresh()
   }
   private checkVoice() {
+    this.syncOverlay()
     if (
       this.voiceId &&
       !this.switching &&
@@ -307,6 +327,7 @@ export class Session {
     const target = this.channels.find((c) => c.kind === 'voice' && c.id === id)
     if (id && !target) return false
     this.switching = true
+    this.syncOverlay()
     if (this.voice.ptt && this.voiceId) this.voice.mic(false)
     this.refresh()
     const deaf = this.voice.deaf
@@ -372,6 +393,7 @@ export class Session {
   async dispose() {
     if (this.closed) return
     this.closed = true
+    this.syncOverlay()
     this.endTransfer()
     clearTimeout(this.updateTimer)
     clearTimeout(this.pathsTimer)

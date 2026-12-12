@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Keyboard, LockKeyhole, Play, Trash2, Volume2, X } from 'lucide-react'
 import { chimes, groups, type Effects, type Group } from './cues'
 import { desktop } from './room'
+import { windows } from './audio'
 import { actions, labels, defaults, keyName, type Action, type Hotkeys } from './keys'
 import type { Session } from './account'
 import { ClientUpdate, ServerUpdate } from './updates'
@@ -260,6 +261,19 @@ export function Settings({
       {page === 'device' && (
         <div className="settingsPage" key="device">
           <ClientUpdate settings />
+          {windows && (
+            <>
+              <div className="line setting">
+                <strong>说话悬浮窗</strong>
+                <Switch
+                  label="说话悬浮窗"
+                  active={session.overlay}
+                  change={() => session.setOverlay(!session.overlay)}
+                />
+              </div>
+              <p>在前台屏幕左上角显示正在说话的队友。鼠标可点穿，独占全屏游戏可能看不到。</p>
+            </>
+          )}
           {session.profile.owner && <ServerUpdate session={session} />}
           <label className="line setting">
             <strong>直播优先</strong>
