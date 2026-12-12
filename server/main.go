@@ -31,7 +31,7 @@ import (
 var frontend embed.FS
 var b64 = base64.RawURLEncoding
 
-const serverVersion = "0.3.1"
+const serverVersion = "0.3.2"
 
 type config struct {
 	Key, Secret, Storage, Volume string
