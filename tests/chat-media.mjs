@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict'
+
+const button = (p, name) => p.getByRole('button', { name, exact: true })
+const local = 'http://127.0.0.1:17460/'
+const gif = Buffer.from(
+  '47494638396101000100800000000000ffffff21ff0b4e45545343415045322e300301000000' +
+    '21f904000a0000002c0000000001000100000202440100' +
+    '21f904000a0000002c00000000010001000002024c01003b',
+  'hex',
+)
+
+// The clipboard event carries a real PNG file. Leave the machine's clipboard untouched.
+async function paste(composer) {
+  await composer.focus()
+  await composer.evaluate(async (area) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 360
+    canvas.height = 180
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#3b426d'
+    ctx.fillRect(0, 0, 360, 180)
+    ctx.font = '24px sans-serif'
+    ctx.fillStyle = 'white'
+    ctx.fillText('SquadHub · 截图预览', 38, 100)
+    const png = await new Promise((resolve) => canvas.toBlob(resolve))
+    const data = new DataTransfer()
+    data.items.add(new File([png], 'image.png', { type: 'image/png' }))
+    if (
+      area.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      )
+    )
+      throw Error('image paste was ignored')
+  })
+}
+
+async function clip(page) {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 160
+    canvas.height = 90
+    const ctx = canvas.getContext('2d')
+    const stream = canvas.captureStream(15)
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' })
+    const chunks = []
+    recorder.ondataavailable = (e) => chunks.push(e.data)
+    const done = new Promise((resolve) => (recorder.onstop = resolve))
+    recorder.start()
+    for (let i = 0; i < 16; i++) {
+      ctx.fillStyle = i % 2 ? '#648' : '#468'
+      ctx.fillRect(0, 0, 160, 90)
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    }
+    recorder.stop()
+    await done
+    stream.getTracks().forEach((track) => track.stop())
+    return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()))
+  })
+  return Buffer.from(bytes)
+}
+
+export async function sendMedia(p, channel) {
+  const composer = p.getByRole('textbox', { name: '输入消息' })
+  const picker = p.locator('.compose input[type=file]')
+  const send = button(p, '发送消息')
+  const before = await p.locator('.post').count()
+  await paste(composer)
+  await p.locator('.mediaDraft img').waitFor()
+  assert.equal(await p.locator('.post').count(), before)
+  await button(p, '移除附件').click()
+  assert.equal(await send.isDisabled(), true)
+  await composer.fill('链接 ' + local + '。')
+  await paste(composer)
+  await p.locator('.mediaDraft .chatPicture').click()
+  await p.locator('dialog .enlarged').waitFor()
+  await p.keyboard.press('Escape')
+  await button(p, '打开文字频道 综合聊天').click()
+  assert.equal(await p.locator('.mediaDraft').count(), 0)
+  await button(p, '打开文字频道 ' + channel).click()
+  await p.locator('.mediaDraft img').waitFor()
+  assert.equal(await composer.inputValue(), '链接 ' + local + '。')
+  await send.click()
+  await p.locator('.chatMedia img[alt="image.png"]').waitFor()
+  await picker.setInputFiles({ name: '动图.gif', mimeType: 'image/gif', buffer: gif })
+  await p.locator('.mediaDraft img').waitFor()
+  await send.click()
+  await p.locator('.chatMedia img[alt="动图.gif"]').waitFor()
+  await picker.setInputFiles({ name: '录像.webm', mimeType: 'video/webm', buffer: await clip(p) })
+  await p.locator('.mediaDraft video').waitFor()
+  await send.click()
+  await p.locator('.playChatVideo').waitFor()
+  assert.equal(await p.locator('.post').count(), before + 3)
+  console.log('PNG paste preview, cancel, per-channel drafts, link, GIF and video sent')
+}
+
+export async function readMedia(p) {
+  const image = p.locator('.chatMedia img[alt="image.png"]')
+  await image.click()
+  assert.equal(await p.locator('dialog .enlarged').evaluate((el) => el.naturalWidth), 360)
+  await p.keyboard.press('Escape')
+  const link = p.locator('.postText a')
+  assert.equal(await link.getAttribute('href'), local)
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+  if (!(await p.evaluate(() => !!window.__TAURI_INTERNALS__))) {
+    const [tab] = await Promise.all([p.waitForEvent('popup'), link.click()])
+    await tab.waitForURL(local)
+    await tab.close()
+  }
+  // The fixture alternates black and white. Check the displayed pixels directly
+  // rather than fetching a blob URL outside the desktop connect-src policy.
+  const animation = p.locator('.chatMedia img[alt="动图.gif"]')
+  await animation.evaluate((el) => el.decode())
+  const first = await animation.screenshot()
+  let changed = false
+  for (let i = 0; i < 12 && !changed; i++) {
+    await p.waitForTimeout(37)
+    changed = !first.equals(await animation.screenshot())
+  }
+  assert.ok(changed, 'the displayed GIF stayed still')
+  await p.locator('.playChatVideo').click()
+  await p.waitForFunction(() => {
+    const v = document.querySelector('.chatMedia video')
+    return v && v.videoWidth === 160 && v.currentTime > 0.1
+  })
+  assert.ok(
+    await p
+      .locator('.chatMedia video')
+      .evaluate(
+        (v) => v.getBoundingClientRect().bottom <= v.closest('.timeline').getBoundingClientRect().bottom + 1,
+      ),
+  )
+  console.log('Media history, full preview, link, two GIF frames and advancing video verified')
+}

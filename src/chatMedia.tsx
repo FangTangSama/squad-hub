@@ -172,7 +172,14 @@ export function ChatMedia({
             playsInline
             src={src}
             aria-label={media.name}
-            onLoadedMetadata={resize}
+            onLoadedMetadata={(event) => {
+              resize()
+              const video = event.currentTarget
+              const bounds = video.getBoundingClientRect()
+              const pane = video.closest('.timeline')?.getBoundingClientRect()
+              if (pane && bounds.top < pane.bottom && bounds.bottom > pane.top)
+                ref.current?.scrollIntoView({ block: 'nearest' })
+            }}
             onError={codecError}
           />
         ) : (

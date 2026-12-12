@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
+import { sendMedia, readMedia } from './chat-media.mjs'
 
 const app = resolve('src-tauri/target/release/squadhub.exe')
 const { LIVEKIT_BIN: lk, HUB_BIN: hub } = process.env
@@ -145,6 +146,7 @@ try {
   await p.getByRole('textbox', { name: '输入消息' }).fill('重启后保留这条测试消息')
   await button(p, '发送消息').click()
   await p.locator('.postText').filter({ hasText: '重启后保留这条测试消息' }).waitFor()
+  await sendMedia(p, '桌面联调')
   await button(p, '快捷键').click()
   await button(p, '设置关耳机').click()
   await p.keyboard.press('Control+Shift+F7')
@@ -163,6 +165,7 @@ try {
   await button(p, '打开文字频道 桌面联调').click()
   await p.locator('.postText').filter({ hasText: '重启后保留这条测试消息' }).waitFor()
   console.log('Desktop private channel creation, send and history after restart passed')
+  await readMedia(p)
   await button(p, '快捷键').click()
   await button(p, '设置关耳机').filter({ hasText: 'Ctrl + Shift + F7' }).waitFor()
   await button(p, '本机').click()
