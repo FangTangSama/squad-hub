@@ -1,4 +1,4 @@
-import { Room, RoomEvent, ConnectionState } from 'livekit-client'
+import { Room, RoomEvent, ConnectionState, ConnectionQuality } from 'livekit-client'
 import { chimes } from './cues'
 import { preference } from './device'
 import { API, type Profile, message, RequestError } from './files'
@@ -39,6 +39,9 @@ export class Session {
   private seen = new Map<string, number>()
   private stop = new AbortController()
   private updateTimer?: number
+  private pathsTimer?: number
+  private paths = new Map<string, string>()
+  private pathsUntil = 0
   private presence = ''
   private readonly levels = new Map<string, number>()
   constructor(
@@ -66,6 +69,7 @@ export class Session {
       .on(RoomEvent.ParticipantDisconnected, refresh)
       .on(RoomEvent.ParticipantAttributesChanged, refresh)
       .on(RoomEvent.ConnectionStateChanged, refresh)
+      .on(RoomEvent.ConnectionQualityChanged, refresh)
       .on(RoomEvent.Reconnected, () => this.announce())
       .on(RoomEvent.Disconnected, () => {
         if (!this.closed) {
@@ -139,6 +143,41 @@ export class Session {
     await this.keys.start()
     this.syncing = false
     void this.poll()
+    void this.pollPaths()
+  }
+  connection(id: string) {
+    const mine = id === this.profile.user
+    const room = this.voice.room
+    const voice = this.voiceId && (mine || room.remoteParticipants.has(id))
+    const source = voice ? room : this.bus
+    const participant = mine ? source.localParticipant : source.remoteParticipants.get(id)
+    const quality = source.state === ConnectionState.Connected ? participant?.connectionQuality : undefined
+    const path = this.online && this.pathsUntil > Date.now() ? this.paths.get(id) : undefined
+    return {
+      quality: quality ?? ConnectionQuality.Unknown,
+      source: voice ? '语音' : '小队',
+      path: path === 'direct' ? '直连' : path === 'relay' ? '中继' : '路径未知',
+    }
+  }
+  private async pollPaths() {
+    if (this.closed) return
+    const paths = new Map<string, string>()
+    try {
+      const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)])
+      const res = await this.api.request('/api/connections', 'GET', {}, undefined, signal)
+      const result = await res.json()
+      for (const name of this.profile.members) {
+        const path = result?.[name]
+        if (path === 'direct' || path === 'relay') paths.set(name, path)
+      }
+    } catch {
+      // Older hubs and unavailable Tailscale status both mean unknown.
+    }
+    if (this.closed) return
+    this.paths = paths
+    this.pathsUntil = Date.now() + 30000
+    this.refresh()
+    this.pathsTimer = window.setTimeout(() => void this.pollPaths(), 15000)
   }
   private async poll() {
     if (this.closed) return
@@ -244,6 +283,7 @@ export class Session {
     if (this.closed) return
     this.closed = true
     clearTimeout(this.updateTimer)
+    clearTimeout(this.pathsTimer)
     this.stop.abort()
     this.refresh()
     await Promise.allSettled([this.keys.dispose(), this.voice.leave(), this.bus.disconnect()])

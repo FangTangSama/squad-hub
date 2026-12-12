@@ -108,6 +108,7 @@ export class Voice {
         refresh()
       })
       .on(RoomEvent.ConnectionStateChanged, refresh)
+      .on(RoomEvent.ConnectionQualityChanged, refresh)
       .on(RoomEvent.AudioPlaybackStatusChanged, refresh)
       .on(RoomEvent.Reconnecting, () => {
         this.joined = false

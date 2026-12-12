@@ -16,7 +16,6 @@ import {
   Radio,
   Send,
   Settings,
-  Signal,
   SlidersHorizontal,
   Volume2,
   X,
@@ -180,6 +179,30 @@ type RosterProps = {
   tab: string
   textId: string
 }
+const grades = {
+  excellent: [3, '优秀'],
+  good: [2, '良好'],
+  poor: [1, '较差'],
+  lost: [0, '已掉线'],
+  unknown: [0, '未知'],
+} as const
+
+function SignalBars({ session, id, detail = false }: { session: Session; id: string; detail?: boolean }) {
+  const { quality, source, path } = session.connection(id)
+  const [level, grade] = grades[quality]
+  const label = source + '连接质量' + grade + ' · 到服务器' + path
+  return (
+    <span className="signalInfo" title={label} role="img" aria-label={label}>
+      <span className={'signalBars ' + quality}>
+        {[0, 1, 2].map((i) => (
+          <i key={i} className={i < level ? 'filled' : ''} />
+        ))}
+      </span>
+      {detail && <span>{source}连接{grade} · 到服务器{path}</span>}
+    </span>
+  )
+}
+
 export function Roster({ session, watch, edit, settings, choose, manage, tab, textId }: RosterProps) {
   const { profile, voice: v } = session
   const peers = v.room.remoteParticipants
@@ -210,7 +233,10 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
           className={'person ' + (p?.isSpeaking && p.isMicrophoneEnabled ? 'talking' : '')}
           onClick={() => (mine ? settings('device') : edit(id))}
         >
-          <Avatar index={profile.members.indexOf(id)} />
+          <span className="memberFace">
+            <Avatar index={profile.members.indexOf(id)} />
+            <SignalBars session={session} id={id} />
+          </span>
           <b>{id}</b>
           {mine && <small>我</small>}
           {mine && v.deaf && <Headphones />}
@@ -344,7 +370,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
       )}
       <div className="connection">
         <div>
-          <Signal />
+          <SignalBars session={session} id={profile.user} />
           <strong>
             {session.switching
               ? '正在切换语音'
@@ -354,6 +380,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
                   ? '正在重连'
                   : '未连接语音'}
           </strong>
+          <small>{session.connection(profile.user).path}</small>
         </div>
         <span>
           {session.current?.name || '选择语音频道加入'}
@@ -410,6 +437,7 @@ export function MemberPanel({
         <b>{id}</b>
         <small>{online ? '在线' : '离线'}</small>
       </div>
+      {online && <SignalBars session={session} id={id} detail />}
       {v.room.remoteParticipants.has(id) &&
         [false, true].map((game) => (
           <label className="volume" key={String(game)}>

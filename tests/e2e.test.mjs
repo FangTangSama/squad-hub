@@ -43,6 +43,11 @@ test(
     const pageErrors = []
     async function enter(name) {
       const p = await browser.newPage({ viewport: { width: 1176, height: 774 } })
+      if (name === 'North') {
+        await p.route(url + '/api/connections', (route) =>
+          route.fulfill({ json: { North: 'direct', West: 'relay' } }),
+        )
+      }
       p.setDefaultTimeout(12000)
       pages.push(p)
       p.on('pageerror', (e) => {
@@ -115,6 +120,12 @@ test(
     await delay(700)
     const a = await enter('North'),
       b = await enter('West')
+    for (const [page, who, path] of [[a, 'North', '直连'], [a, 'West', '中继'], [b, 'West', '路径未知']]) {
+      const row = page.locator('.member').filter({ hasText: who })
+      const signal = row.locator('.signalInfo[title$="' + path + '"]')
+      await signal.waitFor()
+      assert.equal(await signal.locator('.signalBars i').count(), 3)
+    }
     const send = async (p, name, buf) => {
       await p.getByRole('button', { name: '文件传输' }).click()
       await p.locator('select').selectOption(name)

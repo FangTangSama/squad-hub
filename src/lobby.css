@@ -254,6 +254,61 @@
 .person svg.lucide:first-of-type {
   margin-left: auto;
 }
+.memberFace {
+  display: inline-flex;
+  flex: none;
+  position: relative;
+}
+.signalInfo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.memberFace .signalInfo {
+  position: absolute;
+  bottom: -3px;
+  right: -4px;
+  padding: 2px;
+  border-radius: 4px;
+  background: var(--side);
+}
+.signalBars {
+  display: inline-flex;
+  align-items: end;
+  gap: 1px;
+  height: 10px;
+  color: var(--green);
+}
+.signalBars i {
+  width: 3px;
+  height: 40%;
+  border-radius: 1px;
+  background: #777e96;
+  opacity: 0.6;
+}
+.signalBars i:nth-child(2) {
+  height: 70%;
+}
+.signalBars i:last-child {
+  height: 100%;
+}
+.signalBars .filled {
+  background: currentColor;
+  opacity: 1;
+}
+.signalBars.good {
+  color: #8bcafa;
+}
+.signalBars.poor {
+  color: #ffbf67;
+}
+.signalBars.lost i {
+  height: 3px;
+  background: #ff8395;
+  opacity: 1;
+}
 .avatar {
   position: relative;
   display: inline-flex;
@@ -403,10 +458,9 @@ header h2,
   color: var(--green);
   font-size: 13px;
 }
-.connection > div .lucide {
-  width: 16px;
-  height: 16px;
-  stroke-width: 3;
+.connection > div small {
+  color: var(--soft);
+  font-size: 11px;
 }
 .connection > span {
   display: block;
