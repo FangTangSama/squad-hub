@@ -9,6 +9,9 @@ export type Sample = {
   reason: Limit
 }
 
+// Reference budget, not a minimum encoder rate. A static screen can use much less.
+const budgetFor = (tier: Tier) => 0.04 * tier.height ** 2 * (16 / 9) * tier.fps
+
 export function dimensions(width: number, height: number, target: number) {
   return { width: Math.max(2, Math.round((width * target) / height / 2) * 2), height: target }
 }
@@ -78,8 +81,11 @@ export class Quality {
   private high = 0
   private rate?: number
 
-  constructor(tiers: Tier[]) {
+  private readonly sourceMaxFps?: number
+
+  constructor(tiers: Tier[], sourceMaxFps?: number) {
     this.tiers = tiers
+    this.sourceMaxFps = sourceMaxFps
   }
   get current() {
     return this.tiers[this.index]
@@ -97,10 +103,13 @@ export class Quality {
       this.reset()
       return false
     }
-    const { fps, height } = this.current
-    const hungry = s.available != null && s.available < 0.04 * height * height * (16 / 9) * fps
+    const { fps } = this.current
     this.rate = this.rate == null ? s.bitrate : 0.8 * this.rate + 0.2 * s.bitrate
-    const lowFps = s.fps < fps * 0.75 && (s.sourceFps == null || s.sourceFps >= fps * 0.75)
+    // A low estimate alone is common on a nearly static desktop. Check that
+    // the stream is also using most of it. Explicit CPU/network reports win.
+    const hungry =
+      s.available != null && s.available < budgetFor(this.current) && s.available < this.rate * 1.15
+    const lowFps = s.fps < fps * 0.75 && (s.sourceFps == null || s.sourceFps >= 5)
     this.reason = s.reason !== 'none' ? s.reason : hungry ? 'bandwidth' : lowFps ? 'other' : 'none'
     this.low = this.reason !== 'none' ? this.low + 1 : 0
     this.warning = this.low >= 3 && this.index === this.tiers.length - 1
@@ -110,12 +119,13 @@ export class Quality {
       return true
     }
     const next = this.tiers[this.index - 1]
-    if (!next) return false
+    // A capture device capped at 30 fps must not retry a 60 fps tier forever.
+    if (!next || (this.sourceMaxFps != null && this.sourceMaxFps < next.fps * 0.8)) return false
     // The 190 kbps Chrome loopback recovery saw 25-30 fps and bursty keyframes.
     // A 90% FPS gate plus 30% over instantaneous traffic blocked recovery.
     // Require 15 seconds at >=80% FPS, 15% over smoothed traffic and 30% over
     // the next tier's budget (0.04 bits/pixel/frame for a 16:9 reference).
-    const budget = Math.max(1.15 * this.rate, 1.3 * 0.04 * next.height ** 2 * (16 / 9) * next.fps)
+    const budget = Math.max(1.15 * this.rate, 1.3 * budgetFor(next))
     this.high =
       this.reason === 'none' && s.fps >= fps * 0.8 && s.available != null && s.available >= budget
         ? this.high + 1

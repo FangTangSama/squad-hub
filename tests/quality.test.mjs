@@ -31,7 +31,20 @@ test('preset ceilings, priorities, nonstandard and tiny sources', () => {
   assert.deepEqual(labels(ladder(top, 'motion', 891)), labels(motion).slice(2))
   assert.deepEqual(labels(ladder(top, 'motion', 230)), ['360p30'])
   assert.deepEqual(dimensions(1299, 891, 540), { width: 788, height: 540 })
+  assert.deepEqual(dimensions(3440, 1440, 1080), { width: 2580, height: 1080 })
   assert.deepEqual(dimensions(1080, 1920, 720), { width: 406, height: 720 })
+})
+
+test('a quiet desktop needs little bandwidth, a moving 30 fps source is slow for 60 fps', () => {
+  const q = new Quality(ladder(top, 'detail'), 30)
+  assert.equal(repeat(q, 15, { ...good, fps: 2, sourceFps: 2, available: 2e6, bitrate: 5e4 }), 0)
+  assert.equal(repeat(q, 3, { ...good, fps: 30, sourceFps: 30 }), 1)
+  assert.deepEqual(q.current, { height: 1440, fps: 30 })
+  assert.equal(repeat(q, 35, { ...good, fps: 30, sourceFps: 30 }), 0)
+  const floor = new Quality(ladder(top, 'motion', 360))
+  repeat(floor, 3, { ...good, reason: 'cpu' })
+  assert.equal(floor.warning, true)
+  assert.equal(floor.reason, 'cpu')
 })
 
 test('one step after three bad samples, sticky floor warning, 15 uninterrupted good samples per upgrade', () => {

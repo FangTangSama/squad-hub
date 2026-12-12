@@ -108,7 +108,10 @@ export class Screen {
     ended: () => void,
   ) {
     const settings = source.getSettings()
-    this.quality = new Quality(ladder(preset, priority, settings.height))
+    this.quality = new Quality(
+      ladder(preset, priority, settings.height),
+      source.getCapabilities?.().frameRate?.max,
+    )
     this.track = normalize(source, this.quality, this.stop.signal, ended)
     this.track.contentHint = 'motion'
     source.addEventListener('ended', ended, { signal: this.stop.signal })

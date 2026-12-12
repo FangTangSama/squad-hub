@@ -261,7 +261,7 @@ export class Voice {
     if (!navigator.mediaDevices?.getDisplayMedia)
       throw Error('当前 WebView 不提供屏幕采集，请使用桌面 Chrome 或 Edge 打开小队地址')
     this.capturing = true
-    const { width, height, fps } = presets[index]
+    const { height, fps } = presets[index]
     let stream: MediaStream | undefined
     try {
       const supported = navigator.mediaDevices.getSupportedConstraints?.() as
@@ -270,7 +270,6 @@ export class Voice {
       const options = {
         video: {
           displaySurface: 'window',
-          width: { ideal: width, max: width },
           height: { ideal: height, max: height },
           frameRate: { ideal: fps, max: fps },
         },

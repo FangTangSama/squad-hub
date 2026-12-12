@@ -233,10 +233,18 @@ test(
         navigator.mediaDevices.getSupportedConstraints=window.originalConstraints
       })
       for (const p of [a, b]) {
+        await p.evaluate(() => {
+          const read = RTCRtpSender.prototype.getStats
+          RTCRtpSender.prototype.getStats = function (...args) {
+            if (this.track?.kind === 'video') window.screenMode = this.getParameters().degradationPreference
+            return read.apply(this, args)
+          }
+        })
         await p.locator('footer').getByText('共享画面').click()
         await p.getByText('选择窗口').click()
         await p.locator('footer').getByText('停止共享').waitFor()
         await p.locator('.streamQuality').getByText(/360p30/).waitFor()
+        await p.waitForFunction(() => window.screenMode === 'maintain-resolution')
       }
       await c.waitForFunction(() => document.querySelectorAll('.watch').length === 2)
       for (const name of ['North', 'West']) {
