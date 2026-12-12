@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import {
   ArrowDown,
   Check,
   Hash,
   LockKeyhole,
   Pencil,
+  Paperclip,
   Reply,
   SendHorizontal,
   SmilePlus,
@@ -15,7 +16,7 @@ import { Avatar } from './art'
 import { invoke } from '@tauri-apps/api/core'
 import { windows } from './audio'
 import { fragments } from './chatText'
-import { ChatMedia, type Attachment } from './chatMedia'
+import { ChatMedia, Preview, mediaAccept, mediaError, type Attachment } from './chatMedia'
 import type { Session, Channel } from './session'
 import { message } from './files'
 
@@ -40,14 +41,22 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   const { api, profile } = session
   const [data, setData] = useState<History>()
   const [pages, page] = useState<number[]>([])
-  const [text, write] = useState(session.drafts.get(c.id) ?? '')
-  const [editing, edit] = useState<number>()
+  const [editText, write] = useState('')
+  const [editing, edit] = useState<Entry>()
+  const text = editing ? editText : (session.drafts.get(c.id) ?? '')
+  const file = editing ? undefined : session.mediaDrafts.get(c.id)
+  const upload = session.uploads.get(c.id)
+  const picker = useRef<HTMLInputElement>(null)
+  const [preview, ready] = useState<File>()
+  const [, redraw] = useReducer((n) => n + 1, 0)
+  const [revision, replacePreview] = useReducer((n) => n + 1, 0)
   const [reply, quote] = useState<Entry>()
   const [menu, react] = useState<number>()
   const [remove, confirm] = useState<number>()
   const [error, fail] = useState('')
   const [loading, load] = useState(true)
-  const [busy, working] = useState(false)
+  const [pending, working] = useState(false)
+  const busy = pending || !!upload
   const [retry, refresh] = useState(0)
   const [bottom, setBottom] = useState(true)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -56,6 +65,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   const path = '/' + c.id + '/messages'
   const before = pages.at(-1)
   const count = Array.from(text).length
+  const canSend = !busy && count <= 2000 && (file ? preview === file : !!text.trim() || !!editing?.media)
   function followLatest() {
     if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight
   }
@@ -86,7 +96,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
       follow.current = true
       setBottom(true)
     }
-  }, [data])
+  }, [data, file, preview])
   useEffect(() => {
     const mark = () => {
       if (!before && bottom && data && document.visibilityState === 'visible')
@@ -105,11 +115,24 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
     page(next)
   }
   function change(value: string) {
-    write(value)
-    if (!editing) session.drafts.set(c.id, value)
+    if (editing) write(value)
+    else {
+      session.drafts.set(c.id, value)
+      redraw()
+    }
+  }
+  function attach(next?: File) {
+    if (busy || editing) return
+    const problem = next && mediaError(next)
+    fail(problem || '')
+    if (problem) return
+    if (next) session.mediaDrafts.set(c.id, next)
+    else session.mediaDrafts.delete(c.id)
+    ready(undefined)
+    replacePreview()
+    area.current?.focus()
   }
   function cancel() {
-    if (editing) write(session.drafts.get(c.id) ?? '')
     edit(undefined)
     quote(undefined)
   }
@@ -118,7 +141,20 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
     working(true)
     fail('')
     try {
-      await api.json(path + tail, method, body)
+      if (body instanceof FormData) {
+        const controller = new AbortController()
+        session.uploads.set(c.id, controller)
+        try {
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)])
+          const response = await api.request('/api/channels' + path + '/media', 'POST', {}, body, signal)
+          await response.json()
+        } catch (e) {
+          if (controller.signal.aborted) throw Error('上传已取消')
+          throw e
+        } finally {
+          session.uploads.delete(c.id)
+        }
+      } else await api.json(path + tail, method, body)
       confirm(undefined)
       react(undefined)
       refresh((n) => n + 1)
@@ -131,21 +167,29 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
     }
   }
   async function submit() {
-    if (!text.trim() || count > 2000 || busy) return
+    if (!canSend) return
+    const body = { text, reply: reply?.id }
+    const form = new FormData()
+    if (file) {
+      form.append('message', JSON.stringify(body))
+      form.append('file', file)
+    }
     const ok = editing
-      ? await action('/' + editing, 'PATCH', { text })
-      : await action('', 'POST', { text, reply: reply?.id })
+      ? await action('/' + editing.id, 'PATCH', { text })
+      : await action('', 'POST', file ? form : body)
     if (ok) {
       if (!editing) {
         if (pages.length) navigate([])
         follow.current = true
         setBottom(true)
         session.drafts.delete(c.id)
-        write('')
+        session.mediaDrafts.delete(c.id)
+        ready(undefined)
       }
       cancel()
       requestAnimationFrame(() => area.current?.focus())
     }
+    if (file) session.refresh()
   }
   const list = data?.messages ?? []
   return (
@@ -287,6 +331,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                   </button>
                   <button
                     title="回复"
+                    disabled={busy}
                     onClick={() => {
                       cancel()
                       quote(m)
@@ -298,9 +343,10 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                   {mine && (
                     <button
                       title="编辑消息"
+                      disabled={busy}
                       onClick={() => {
                         quote(undefined)
-                        edit(m.id)
+                        edit(m)
                         write(m.text)
                         area.current?.focus()
                       }}
@@ -352,17 +398,50 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
         </div>
       )}
       <div className="compose">
+        {file && (
+          <Preview
+            key={revision}
+            file={file}
+            ready={ready}
+            uploading={!!upload}
+            remove={() => (upload ? upload.abort() : attach())}
+          />
+        )}
         {(reply || editing) && (
           <div className="composeHint">
             <span>
               {editing ? '正在编辑消息' : '回复 ' + reply!.user + ' · ' + (reply!.text || reply!.media?.name)}
             </span>
-            <button className="icon" aria-label="取消编辑或回复" onClick={cancel}>
+            <button className="icon" aria-label="取消编辑或回复" disabled={busy} onClick={cancel}>
               <X />
             </button>
           </div>
         )}
-        <div>
+        <div className="composeLine">
+          {!editing && (
+            <>
+              <input
+                hidden
+                type="file"
+                ref={picker}
+                accept={mediaAccept}
+                aria-label="选择聊天附件"
+                onChange={(e) => {
+                  const selected = e.currentTarget.files?.[0]
+                  if (selected) attach(selected)
+                  e.currentTarget.value = ''
+                }}
+              />
+              <button
+                className="icon"
+                title="添加图片或视频"
+                disabled={busy}
+                onClick={() => picker.current?.click()}
+              >
+                <Paperclip />
+              </button>
+            </>
+          )}
           <textarea
             ref={area}
             rows={1}
@@ -370,6 +449,14 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
             placeholder={'发消息到 #' + c.name}
             readOnly={busy}
             value={text}
+            onPaste={(e) => {
+              const files = e.clipboardData.files
+              if (!files.length) return
+              e.preventDefault()
+              if (editing) fail('编辑消息时只能改文字')
+              else if (files.length > 1) fail('每条消息可附一个文件')
+              else attach(files[0])
+            }}
             onChange={(e) => change(e.currentTarget.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
@@ -383,7 +470,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
           <button
             className="icon"
             title={editing ? '保存编辑' : '发送消息'}
-            disabled={busy || !text.trim() || count > 2000}
+            disabled={!canSend}
             onClick={() => void submit()}
           >
             {editing ? <Check /> : <SendHorizontal />}
@@ -391,7 +478,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
         </div>
       </div>
       <small className={'composeHelp' + (count > 2000 ? ' dangerText' : '')}>
-        {count > 1800 ? count + ' / 2000' : 'Enter 发送 · Shift + Enter 换行'}
+        {count > 1800 ? count + ' / 2000' : 'Ctrl + V 粘贴截图 · Enter 发送 · Shift + Enter 换行'}
       </small>
     </div>
   )

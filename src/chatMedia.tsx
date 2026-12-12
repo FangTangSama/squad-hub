@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Play, RefreshCw, ZoomIn } from 'lucide-react'
+import { Play, RefreshCw, ZoomIn, X } from 'lucide-react'
 import { type API, format, message } from './files'
 import { Modal } from './options'
 
@@ -19,7 +19,64 @@ function useLocalURL(blob?: Blob) {
   return source?.blob === blob ? source?.url : undefined
 }
 
-export function Picture({
+export const mediaAccept = '.png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.m4v,.webm'
+const isVideo = (file: File) => /\.(mp4|mov|m4v|webm)$/i.test(file.name)
+export function mediaError(file: File) {
+  if (!file.size) return '不能发送空文件'
+  if (!mediaAccept.split(',').some((ext) => file.name.toLowerCase().endsWith(ext)))
+    return '请选择 PNG、JPEG、WebP、GIF、MP4、M4V、MOV 或 WebM'
+  const max = isVideo(file) ? 128 : 24
+  if (file.size > max * 1024 ** 2) return '这个附件不能超过 ' + max + ' MiB'
+  return ''
+}
+
+export function Preview({
+  file,
+  remove,
+  uploading,
+  ready,
+}: {
+  file: File
+  remove: () => void
+  uploading: boolean
+  ready: (file?: File) => void
+}) {
+  const src = useLocalURL(file)
+  const [error, fail] = useState(false)
+  const invalid = () => {
+    fail(true)
+    ready(undefined)
+  }
+  return (
+    <div className="mediaDraft" aria-label="附件预览">
+      {src &&
+        !error &&
+        (isVideo(file) ? (
+          <video
+            src={src}
+            controls
+            playsInline
+            preload="metadata"
+            onLoadedMetadata={() => ready(file)}
+            onError={invalid}
+          />
+        ) : (
+          <Picture src={src} name={file.name} onLoad={() => ready(file)} onError={invalid} />
+        ))}
+      <div>
+        <b>{file.name}</b>
+        <small role="status">
+          {error ? '无法预览，请更换文件' : uploading ? '正在发送…' : format(file.size) + ' · 待发送'}
+        </small>
+      </div>
+      <button className="icon" aria-label={uploading ? '取消上传' : '移除附件'} onClick={remove}>
+        <X />
+      </button>
+    </div>
+  )
+}
+
+function Picture({
   src,
   name,
   onLoad,

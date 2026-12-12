@@ -606,6 +606,37 @@ header h2 b {
   gap: 12px;
   padding: 6px 10px 6px 15px;
 }
+.mediaDraft {
+  border-bottom: 1px solid var(--line);
+}
+.mediaDraft .chatPicture, .mediaDraft video {
+  max-width: 45%;
+  border-radius: 7px;
+}
+.mediaDraft img, .mediaDraft video {
+  max-height: min(16vh, 116px);
+}
+.mediaDraft > div {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+.mediaDraft b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mediaDraft small {
+  color: var(--soft);
+}
+.compose .composeLine {
+  gap: 6px;
+  padding-inline: 7px;
+}
+.chat:has(.mediaDraft) .toLatest {
+  bottom: calc(100% - 46px);
+}
 .compose .composeHint {
   justify-content: space-between;
   padding-block: 2px;

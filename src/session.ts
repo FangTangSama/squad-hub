@@ -36,6 +36,8 @@ export class Session {
   updateAvailable = false
   keys: Hotkeys
   drafts = new Map<string, string>()
+  mediaDrafts = new Map<string, File>()
+  uploads = new Map<string, AbortController>()
   private seen = new Map<string, number>()
   private stop = new AbortController()
   private updateTimer?: number
@@ -155,6 +157,12 @@ export class Session {
       if (c.kind === 'text' && !this.seen.has(c.id))
         this.seen.set(c.id, Number(preference(this.pref(c.id))) || 0)
     for (const id of this.drafts.keys()) if (!this.channels.some((c) => c.id === id)) this.drafts.delete(id)
+    for (const id of this.mediaDrafts.keys()) {
+      if (!this.channels.some((c) => c.id === id)) {
+        this.uploads.get(id)?.abort()
+        this.mediaDrafts.delete(id)
+      }
+    }
     this.checkVoice()
     this.refresh()
   }
@@ -364,6 +372,7 @@ export class Session {
     clearTimeout(this.pathsTimer)
     clearTimeout(this.maintenanceTimer)
     this.stop.abort()
+    for (const upload of this.uploads.values()) upload.abort()
     this.refresh()
     await Promise.allSettled([this.keys.dispose(), this.voice.leave(), this.bus.disconnect()])
   }

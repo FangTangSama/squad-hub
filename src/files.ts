@@ -79,7 +79,7 @@ export class API {
     path: string,
     method = 'GET',
     headers: Record<string, string> = {},
-    body?: Blob,
+    body?: Blob | FormData,
     signal?: AbortSignal,
   ) {
     if (!path.startsWith('/api/')) throw Error('接口地址无效')

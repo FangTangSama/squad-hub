@@ -266,6 +266,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
             next = new Session(api, profile, () => tick((n) => n + 1), notice)
             next.remembered = previous.remembered
             next.drafts = previous.drafts
+            next.mediaDrafts = previous.mediaDrafts
             await next.start(room)
             ctrl.signal.throwIfAborted()
             if (next.closed) throw Error('小队连接已断开')
