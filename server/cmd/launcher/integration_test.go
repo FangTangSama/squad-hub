@@ -24,8 +24,8 @@ func TestLocalRelease(t *testing.T) {
 		t.Skip("opt in to local process integration")
 	}
 	root, _ := filepath.Abs("../../..")
-	hub := filepath.Join(root, ".tools", "hub.exe")
-	next := filepath.Join(root, ".tools", "hub-next.exe")
+	hub := filepath.Join(root, ".tools", "hub-041.exe")
+	next := filepath.Join(root, ".tools", "hub-042.exe")
 	lk := filepath.Join(root, ".tools", "lkwin", "livekit-server.exe")
 	for _, port := range []string{"7460", "7880", "7881"} {
 		l, err := net.Listen("tcp4", "127.0.0.1:"+port)
@@ -67,10 +67,10 @@ func TestLocalRelease(t *testing.T) {
 		must(z.Close())
 		return b.Bytes()
 	}
-	first := pack("0.4.0", hub)
+	first := pack("0.4.1", hub)
 	initial := t.TempDir()
 	must(os.WriteFile(filepath.Join(initial, "release.zip"), first, 0600))
-	must(release.Atomic(initial, "version.txt", "0.4.0"))
+	must(release.Atomic(initial, "version.txt", "0.4.1"))
 	must(release.Atomic(initial, "sha256", fmt.Sprintf("%x", sha256.Sum256(first))))
 	must(initialize(dir, initial))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -86,14 +86,14 @@ func TestLocalRelease(t *testing.T) {
 				t.Fatalf("supervision exited: %v", runErr)
 			default:
 			}
-			if release.Text(dir, "active") == v && release.Text(dir, "maintenance") == "" && release.Text(filepath.Join(dir, "pending"), "version") == "" && healthy(dir, v) {
+			if release.Text(dir, "active") == v && release.Text(dir, "maintenance") == "" && release.Text(filepath.Join(dir, "pending"), "version") == "" && release.Text(filepath.Join(dir, "queued"), "version") == "" && healthy(dir, v) {
 				return
 			}
 			time.Sleep(500 * time.Millisecond)
 		}
 		t.Fatalf("timeout %s, active %s, last action %s", v, release.Text(dir, "active"), release.Text(dir, "last-update"))
 	}
-	until("0.4.0")
+	until("0.4.1")
 	t.Log("bootstrap OK")
 	upload := func(v string, data []byte) {
 		req, err := http.NewRequest("POST", "http://127.0.0.1:7460/api/admin/updates/"+v, bytes.NewReader(data))
@@ -108,32 +108,48 @@ func TestLocalRelease(t *testing.T) {
 		}
 	}
 	withMember := func(old, version, action string, data []byte) {
-		childCtx, stop := context.WithTimeout(ctx, 65*time.Second)
+		childCtx, stop := context.WithTimeout(ctx, 140*time.Second)
 		defer stop()
-		cmd := exec.CommandContext(childCtx, "node", filepath.Join(root, "tests", "update-room.mjs"), dir, old, action)
+		cmd := exec.CommandContext(childCtx, "node", filepath.Join(root, "tests", "update-room.mjs"), dir, old, action, version)
 		pipe, err := cmd.StdoutPipe()
 		must(err)
 		must(cmd.Start())
 		lines := bufio.NewScanner(pipe)
-		if !lines.Scan() || lines.Text() != "connected" {
-			t.Fatal("test member did not connect")
+		expect := func(want string) {
+			t.Helper()
+			if !lines.Scan() || lines.Text() != want {
+				t.Fatalf("%s: expected %s at browser checkpoint, got %q", action, want, lines.Text())
+			}
 		}
+		expect("connected")
 		busy, err := online(dir)
 		must(err)
 		if !busy {
 			t.Fatal("missed live member")
 		}
 		upload(version, data)
-		if !lines.Scan() || lines.Text() != map[string]string{"wait": "waited", "force": "confirmed"}[action] {
-			t.Fatal("owner UI did not confirm requested behavior")
+		if action == "deadline" {
+			// Advance just the temporary queued release. No changes to the machine clock.
+			for _, stage := range []struct {
+				left time.Duration
+				want string
+			}{
+				{290 * time.Second, "warning"}, {55 * time.Second, "urgent"}, {2 * time.Second, "rejoined"},
+			} {
+				must(release.Atomic(filepath.Join(dir, "queued"), "deadline", fmt.Sprint(time.Now().Add(stage.left).UnixMilli())))
+				expect(stage.want)
+			}
+		} else {
+			expect(map[string]string{"wait": "transferring", "force": "confirmed"}[action])
+			expect("rejoined")
 		}
 		must(cmd.Wait())
 	}
-	withMember("0.4.0", "0.4.1", "wait", pack("0.4.1", next))
-	until("0.4.1")
-	t.Log("occupied room blocked installation, empty room upgraded successfully")
+	withMember("0.4.1", "0.4.2", "wait", pack("0.4.2", next))
+	until("0.4.2")
+	t.Log("voice and transfer deferred upgrade; chat-only users rejoined without voice and retained drafts")
 	for _, name := range required {
-		if _, err := os.Stat(filepath.Join(dir, "versions", "0.4.0", "backup", name)); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, "versions", "0.4.1", "backup", name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -141,16 +157,23 @@ func TestLocalRelease(t *testing.T) {
 	// downloaded or foreign program in a crash fixture.
 	crash, err := os.Executable()
 	must(err)
-	withMember("0.4.1", "0.4.2", "force", pack("0.4.2", crash))
-	until("0.4.1")
-	if release.Text(dir, "last-update") != "0.4.2 更新失败，已回滚至 0.4.1" {
+	withMember("0.4.2", "0.4.3", "deadline", pack("0.4.3", crash))
+	until("0.4.2")
+	if release.Text(dir, "last-update") != "0.4.3 更新失败，已回滚至 0.4.2" {
+		t.Fatal("deadline rollback failed")
+	}
+	t.Log("five-minute and final-minute warnings, busy deadline, rollback and muted voice rejoin verified")
+	must(os.Remove(filepath.Join(dir, "last-update")))
+	withMember("0.4.2", "0.4.3", "force", pack("0.4.3", crash))
+	until("0.4.2")
+	if release.Text(dir, "last-update") != "0.4.3 更新失败，已回滚至 0.4.2" {
 		t.Fatal("missing rollback status")
 	}
 	t.Log("owner override triggered crash and automatic rollback; HTTP and LiveKit healthy")
 	cancel()
 	<-done
 	must(manualRollback(dir))
-	if release.Text(dir, "active") != "0.4.0" {
+	if release.Text(dir, "active") != "0.4.1" {
 		t.Fatal("manual rollback failed")
 	}
 }
