@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	_ "modernc.org/sqlite"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -275,6 +274,7 @@ func main() {
 	}
 	defer h.db.Close()
 	h.release = *release
+	go runDailyBackups(h.dir)
 	srv := http.Server{Addr: *addr, Handler: h.routes(), ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	log.Printf("SquadHub at http://%s, storage ready: %t", *addr, h.available())
 	log.Fatal(srv.ListenAndServe())
