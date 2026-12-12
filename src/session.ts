@@ -25,7 +25,7 @@ export type Channel = {
   listeners?: string[]
   listenOnly: boolean
 }
-type Directory = { serverVersion?: string; revision: string; channels: Channel[] }
+type Directory = { roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
 
 export class Session {
   // This room never carries media. File signalling and presence survive voice switches.
@@ -242,6 +242,8 @@ export class Session {
   }
   private directory(d: Directory) {
     this.checkVersion(d.serverVersion)
+    this.profile.roles = d.roles
+    if (d.roles) this.profile.owner = d.roles.owner === this.profile.user
     this.channels = d.channels
     this.revision = d.revision
     for (const c of d.channels)

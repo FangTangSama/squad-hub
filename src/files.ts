@@ -21,6 +21,7 @@ export type Profile = {
   token: string
   busToken: string
   owner: boolean
+  roles?: { owner: string; publisher: string; admin: boolean; admins?: string[] | null }
   storage: boolean
 }
 export type Maintenance = {

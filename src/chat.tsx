@@ -417,7 +417,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                       <Pencil />
                     </button>
                   )}
-                  {(mine || profile.owner) && (
+                  {(mine || profile.owner || profile.roles?.admin) && (
                     <button title="删除消息" onClick={() => confirm(m.id)}>
                       <Trash2 />
                     </button>

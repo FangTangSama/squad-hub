@@ -40,7 +40,7 @@ export function ChannelEditor({
           kind,
           private: restricted,
           members: restricted ? members : [],
-          listeners: listeners.filter((n) => !restricted || members.includes(n)),
+          listeners: listeners.filter((n) => n !== session.profile.roles?.owner && (!restricted || members.includes(n))),
           version: c?.version,
         })
       done(archive ? '已归档频道' : c ? '已更新频道' : '已创建「' + name.trim() + '」')
@@ -84,7 +84,8 @@ export function ChannelEditor({
             {(restricted || kind === 'voice') && (
               <div className="memberChecks">
                 {session.profile.members.map((id, i) => {
-                  const self = id === session.profile.user
+                  const owner = id === (session.profile.roles?.owner ?? session.profile.user)
+                  const self = owner || id === session.profile.user
                   const allowed = self || !restricted || members.includes(id)
                   return (
                     <div className="memberRole" key={id}>
@@ -109,7 +110,7 @@ export function ChannelEditor({
                         )}
                         <Avatar index={i} />
                         <b>{id}</b>
-                        {self && <small>房主</small>}
+                        {owner && <small>房主</small>}
                       </label>
                       {kind === 'voice' && !self && allowed && (
                         <select

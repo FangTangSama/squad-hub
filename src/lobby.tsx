@@ -264,7 +264,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
               {online.length} / {profile.members.length}
             </span>
           )}
-          {profile.owner && (
+          {(profile.owner || profile.roles?.admin) && (
             <button className="icon addChannel" title={'新建' + title} onClick={() => manage({ kind })}>
               <Plus />
             </button>
@@ -301,7 +301,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
                     {session.mentioned(c) ? <span className="mentionBadge" title="有人提到了你">@</span>
                       : unread && <i title="有未读消息" />}
                   </button>
-                  {profile.owner && !['lobby', 'general'].includes(c.id) && (
+                  {(profile.owner || profile.roles?.admin) && !c.listenOnly && !['lobby', 'general'].includes(c.id) && (
                     <button
                       className="icon editChannel"
                       title={'编辑频道 ' + c.name}
