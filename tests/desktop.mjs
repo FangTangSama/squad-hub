@@ -31,7 +31,8 @@ async function launch() {
     ...process.env,
     WEBVIEW2_USER_DATA_FOLDER: data,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-      '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required',
+      '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required' +
+      (process.env.SQUAD_OVERLAY_TEST === '1' ? ' --mute-audio' : ''),
   })
   for (let i = 0; i < 100; i++) {
     await sleep(180)
@@ -137,6 +138,8 @@ try {
     return val?.type === 'windows' && val.bytes.length > 0
   })
   assert.ok(sealed, 'Windows DPAPI record absent')
+  if (process.env.SQUAD_OVERLAY_TEST === '1')
+    await (await import('./overlay.mjs')).checkOverlay(p,client.pid,url,members.Luna)
   if(process.env.SQUAD_ECHO==='1')await (await import('./echo.mjs')).echo(p,url,members)
   await button(p, '新建文字频道').click()
   await p.locator('dialog input[type=text],dialog input:not([type])').fill('桌面联调')
