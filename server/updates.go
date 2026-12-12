@@ -91,6 +91,7 @@ func (h *hub) maintenance(w http.ResponseWriter, r *http.Request, user string) {
 		}
 	}
 	if user == h.Owner && r.URL.Path == "/api/admin/updates" {
+		info["allowDuringVoice"] = true
 		info["activity"] = h.updates.observed
 		info["result"] = release.Text(h.dir, "last-update")
 	}

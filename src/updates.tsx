@@ -84,6 +84,7 @@ export const UpdateContext = createContext<ReturnType<typeof useWindowsUpdate> |
 
 type ReleaseState = Maintenance & {
   result: string
+  allowDuringVoice?: boolean
   activity?: { online: number; voice: number; live: number; transfers: number; unknown?: boolean }
 }
 
@@ -110,8 +111,11 @@ export function ServerCountdown({ session }: { session: Session }) {
           {' · ' + plan.version}
         </strong>
         <span>
-          {plan.forced ? '语音、直播和文件传输会中断，请提前结束。' : '更新期间暂时无法加入语音或开始传输。'}
-          服务恢复后会自动重连。
+          {plan.forced
+            ? '语音、直播和文件传输会中断，请提前结束。服务恢复后会自动重连。'
+            : session.voiceId
+              ? '语音会短暂中断，无需挂断。服务恢复后会自动关麦重连。'
+              : '更新期间暂时无法加入语音或开始传输。服务恢复后会自动重连。'}
         </span>
       </div>
       <time role="timer" aria-label="距离服务器更新">{clock}</time>
@@ -188,8 +192,10 @@ export function ServerUpdate({ session }: { session: Session }) {
               )}
               <span>
                 {state.activity?.unknown
-                  ? '正在确认语音状态，暂缓自动更新。'
-                  : '没有语音、直播和文件传输时自动更新。'}
+                  ? '正在确认直播和传输状态，暂缓自动更新。'
+                  : state.allowDuringVoice
+                    ? '没有直播或文件传输时自动更新，语音无需挂断。'
+                    : '没有语音、直播和文件传输时自动更新。'}
                 最迟 {new Date(state.deadline).toLocaleString()} 强制更新。
               </span>
             </>
