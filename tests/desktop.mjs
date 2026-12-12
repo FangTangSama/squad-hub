@@ -88,6 +88,28 @@ async function close() {
   }
   client = undefined
 }
+async function checkTray(page) {
+  const run = (...args) =>
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-File', resolve('tests/tray.ps1'), String(client.pid), ...args],
+      { windowsHide: true, encoding: 'utf8', timeout: 15000 },
+    ).trim()
+  const handle = run()
+  assert.match(handle, /^\d+$/)
+  const other = start(app, [], { ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(dir, 'second') })
+  try {
+    for (let i = 0; i < 120 && other.exitCode === null; i++) await sleep(100)
+    assert.equal(other.exitCode, 0, 'second instance did not exit cleanly')
+  } finally {
+    if (other.exitCode === null) other.kill()
+  }
+  run(handle)
+  assert.equal(client.exitCode, null)
+  assert.equal(await page.locator('.me b').textContent(), 'Orion')
+  assert.equal(await page.locator('header h2').textContent(), '排位车队')
+  console.log('Minimize to tray and second launch restored the same window and room')
+}
 try {
   await sleep(1200)
   assert.ok(
@@ -132,6 +154,7 @@ try {
   await p.locator('header h2').getByText('排位车队').waitFor()
   await button(p, '开麦').waitFor()
   console.log('Desktop sign-in, DPAPI, key registration and room switch passed')
+  await checkTray(p)
   await close()
   p = await launch()
   await button(p, '开麦').waitFor()
