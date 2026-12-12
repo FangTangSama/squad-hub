@@ -17,4 +17,7 @@ data/
 hub.json
 livekit.yaml
 *.local
+*.key
+*.key.pub
+*.pem
 .DS_Store

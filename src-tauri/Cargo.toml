@@ -22,5 +22,6 @@ strip = true
 opt-level = "s"
 
 [target."cfg(windows)".dependencies]
+tauri-plugin-updater = "2"
 wasapi = "0.28.0"
 windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Security_Cryptography"] }
