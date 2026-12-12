@@ -6,9 +6,13 @@ mod audio;
 mod login;
 #[cfg(windows)]
 mod updates;
+mod resident;
 
 fn main() {
-    let app = tauri::Builder::default();
+    // Check the instance lock before registering hotkeys or creating a second webview.
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| resident::show(app)))
+        .setup(resident::setup);
     #[cfg(windows)]
     let app = app.plugin(tauri_plugin_updater::Builder::new().build())
         .on_page_load(|_, _| audio::stop_audio())
