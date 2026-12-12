@@ -298,7 +298,8 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
                     <b>{c.name}</b>
                     {c.private && <LockKeyhole className="privateMark" />}
                     {c.listenOnly && <Headphones className="privateMark" />}
-                    {unread && <i title="有未读消息" />}
+                    {session.mentioned(c) ? <span className="mentionBadge" title="有人提到了你">@</span>
+                      : unread && <i title="有未读消息" />}
                   </button>
                   {profile.owner && !['lobby', 'general'].includes(c.id) && (
                     <button

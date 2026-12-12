@@ -14,6 +14,8 @@ export type Channel = {
   members?: string[]
   version: number
   last: number
+  mentionable?: string[]
+  lastMention?: number
   change: number
   listeners?: string[]
   listenOnly: boolean
@@ -137,6 +139,9 @@ export class Session {
   }
   unread(c: Channel) {
     return c.last > (this.seen.get(c.id) ?? 0)
+  }
+  mentioned(c: Channel) {
+    return (c.lastMention ?? 0) > (this.seen.get(c.id) ?? 0)
   }
   mark(id: string, last: number) {
     if (last <= (this.seen.get(id) ?? 0)) return

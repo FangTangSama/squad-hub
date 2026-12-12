@@ -86,6 +86,15 @@ header h2 b,
 .channelRow.unread .channel b {
   font-weight: 700;
 }
+.mentionBadge {
+  margin-left: auto;
+  padding: 0 6px;
+  line-height: 19px;
+  border-radius: 10px;
+  background: #bb3b55;
+  color: #fff;
+  font-weight: 700;
+}
 .channelRow .editChannel {
   width: 24px;
   height: 24px;
@@ -415,6 +424,34 @@ header h2 b {
 .post:hover > time {
   visibility: visible;
 }
+.post.mentioned {
+  background: #eab34712;
+  box-shadow: inset 3px 0 #efbb54;
+}
+.post.mentioned:hover {
+  background: #eab34720;
+}
+.postText mark {
+  border-radius: 4px;
+  color: #cdd2ff;
+  background: #57599666;
+  font-weight: 600;
+  padding-inline: 3px;
+}
+.postText mark.mine {
+  color: #ffe7a3;
+  background: #8b63266e;
+}
+.mentionNotice {
+  background: #533f2c;
+  color: #ffe3a1;
+  font-size: 13px;
+  margin: 6px 12px 0;
+  padding: 6px 10px;
+}
+.mentionNotice:hover {
+  background: #67503a;
+}
 .chatMedia {
   display: grid;
   justify-items: start;
@@ -592,6 +629,7 @@ header h2 b {
   background: #525686;
 }
 .compose {
+  position: relative;
   margin: 2px 20px 0;
   border: 1px solid #ffffff12;
   background: #272936;
@@ -605,6 +643,41 @@ header h2 b {
   align-items: center;
   gap: 12px;
   padding: 6px 10px 6px 15px;
+}
+.compose .mentionOptions {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 4;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 6px;
+  width: min(330px, 100%);
+  max-height: min(245px, 32dvh);
+  overflow-y: auto;
+  border: 1px solid #484b61;
+  border-radius: 12px;
+  background: #242632;
+  box-shadow: 0 12px 28px #0005;
+}
+.mentionOptions button {
+  justify-content: start;
+  color: #d8d9ec;
+  padding: 6px 10px;
+  font-size: 14px;
+  min-width: 0;
+}
+.mentionOptions .avatar {
+  width: 26px;
+}
+.mentionOptions span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mentionOptions button[aria-selected='true'] {
+  color: white;
+  background: #484c78;
 }
 .mediaDraft {
   border-bottom: 1px solid var(--line);

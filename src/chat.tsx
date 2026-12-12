@@ -15,12 +15,13 @@ import {
 import { Avatar } from './art'
 import { invoke } from '@tauri-apps/api/core'
 import { windows } from './audio'
-import { fragments } from './chatText'
+import { mentionQuery, messageParts, type Mention } from './chatText'
 import { ChatMedia, Preview, mediaAccept, mediaError, type Attachment } from './chatMedia'
 import type { Session, Channel } from './session'
 import { message } from './files'
 
 type Entry = {
+  mentions?: Mention[]
   media?: Attachment
   id: number
   user: string
@@ -60,6 +61,20 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   const [retry, refresh] = useState(0)
   const [bottom, setBottom] = useState(true)
   const area = useRef<HTMLTextAreaElement>(null)
+  const [caret, setCaret] = useState(-1)
+  const [choice, select] = useState(0)
+  const query = !busy && caret >= 0 ? mentionQuery(text, caret, c.mentionable ?? []) : undefined
+  const active = query && choice < query.choices.length ? choice : 0
+  const options = useRef<HTMLDivElement>(null)
+  const [jump, setJump] = useState<number>()
+  const [alertId, notify] = useState(session.mentioned(c) ? c.lastMention : undefined)
+  useEffect(() => {
+    if (session.mentioned(c)) notify(c.lastMention)
+    else if (!c.lastMention || c.lastMention !== alertId) notify(undefined)
+  }, [session, c.lastMention])
+  useLayoutEffect(() => {
+    options.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [active, caret])
   const box = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const path = '/' + c.id + '/messages'
@@ -91,12 +106,17 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   }, [api, path, c.change, before, retry])
   useLayoutEffect(() => {
     if (!box.current || !data) return
+    if (jump && data.messages.some((m) => m.id === jump)) {
+      box.current.querySelector('[data-message="' + jump + '"]')?.scrollIntoView({ block: 'center' })
+      setJump(undefined)
+      return
+    }
     followLatest()
     if (!box.current.scrollHeight || box.current.scrollHeight <= box.current.clientHeight + 40) {
       follow.current = true
       setBottom(true)
     }
-  }, [data, file, preview])
+  }, [data, file, preview, jump])
   useEffect(() => {
     const mark = () => {
       if (!before && bottom && data && document.visibilityState === 'visible')
@@ -121,6 +141,20 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
       redraw()
     }
   }
+  function trackCaret(input: HTMLTextAreaElement) {
+    select(0)
+    setCaret(input.selectionStart === input.selectionEnd ? input.selectionStart : -1)
+  }
+  function insertMention(name: string) {
+    if (!query) return
+    const head = text.slice(0, query.start) + '@' + name + ' '
+    change(head + text.slice(caret))
+    setCaret(-1)
+    requestAnimationFrame(() => {
+      area.current?.focus()
+      area.current?.setSelectionRange(head.length, head.length)
+    })
+  }
   function attach(next?: File) {
     if (busy || editing) return
     const problem = next && mediaError(next)
@@ -133,6 +167,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
     area.current?.focus()
   }
   function cancel() {
+    setCaret(-1)
     edit(undefined)
     quote(undefined)
   }
@@ -168,6 +203,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   }
   async function submit() {
     if (!canSend) return
+    setCaret(-1)
     const body = { text, reply: reply?.id }
     const form = new FormData()
     if (file) {
@@ -194,6 +230,19 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   const list = data?.messages ?? []
   return (
     <div className="chat">
+      {alertId && (
+        <button
+          className="mentionNotice"
+          onClick={() => {
+            follow.current = false
+            setJump(alertId)
+            if (!list.some((m) => m.id === alertId)) navigate([alertId + 1])
+            notify(undefined)
+          }}
+        >
+          有人 @ 了你 · 查看消息
+        </button>
+      )}
       <div
         ref={box}
         className="timeline"
@@ -226,13 +275,18 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
             day = date.format(m.created)
           const divider = !prev || date.format(prev.created) !== day
           const mine = m.user === profile.user
+          const mentioned = m.mentions?.some((hit) => hit.user === profile.user)
           const group = !divider && !m.reply && prev.user === m.user && m.created - prev.created < 180000
           return (
             <div key={m.id}>
               {divider && <div className="day">{day}</div>}
               <article
+                data-message={m.id}
                 className={
-                  'post' + (group ? ' grouped' : '') + (menu === m.id || remove === m.id ? ' active' : '')
+                  'post' +
+                  (mentioned ? ' mentioned' : '') +
+                  (group ? ' grouped' : '') +
+                  (menu === m.id || remove === m.id ? ' active' : '')
                 }
               >
                 {!group ? (
@@ -262,8 +316,12 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                     </div>
                   )}
                   <div className="postText">
-                    {fragments(m.text).map(({ text, href }, index) =>
-                      href ? (
+                    {messageParts(m.text, m.mentions).map(({ text, href, mention }, index) =>
+                      mention ? (
+                        <mark key={index} className={mention === profile.user ? 'mine' : ''}>
+                          {text}
+                        </mark>
+                      ) : href ? (
                         <a
                           key={index}
                           href={href}
@@ -398,6 +456,31 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
         </div>
       )}
       <div className="compose">
+        {query && (
+          <div
+            className="mentionOptions"
+            ref={options}
+            role="listbox"
+            id="mention-options"
+            aria-label="提及频道成员"
+          >
+            {query.choices.map((name, i) => (
+              <button
+                type="button"
+                tabIndex={-1}
+                role="option"
+                id={'mention-' + i}
+                aria-selected={i === active}
+                key={name}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insertMention(name)}
+              >
+                <Avatar index={Math.max(profile.members.indexOf(name), 0)} />
+                <span>{name}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {file && (
           <Preview
             key={revision}
@@ -446,6 +529,9 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
             ref={area}
             rows={1}
             aria-label="输入消息"
+            aria-autocomplete="list"
+            aria-controls={query ? 'mention-options' : undefined}
+            aria-activedescendant={query ? 'mention-' + active : undefined}
             placeholder={'发消息到 #' + c.name}
             readOnly={busy}
             value={text}
@@ -457,9 +543,27 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
               else if (files.length > 1) fail('每条消息可附一个文件')
               else attach(files[0])
             }}
-            onChange={(e) => change(e.currentTarget.value)}
+            onChange={(e) => {
+              change(e.currentTarget.value)
+              trackCaret(e.currentTarget)
+            }}
+            onSelect={(e) => trackCaret(e.currentTarget)}
+            onBlur={() => setCaret(-1)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (
+                query &&
+                !e.shiftKey &&
+                ['ArrowDown', 'ArrowUp', 'Tab', 'Enter', 'Escape'].includes(e.key)
+              ) {
+                e.preventDefault()
+                const size = query.choices.length
+                if (e.key === 'Escape') setCaret(-1)
+                else if (e.key === 'ArrowDown') select((active + 1) % size)
+                else if (e.key === 'ArrowUp') select((active + size - 1) % size)
+                else insertMention(query.choices[active])
+                return
+              }
               if (e.key === 'Escape') cancel()
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
