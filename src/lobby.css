@@ -343,6 +343,19 @@
   color: #c0c8ff;
   background: #6570ff30;
 }
+.webUpdate {
+  flex: none;
+  margin: 6px 10px;
+  padding: 9px;
+  font-size: 13px;
+  background: #373664;
+  color: #efedff;
+  border: 1px solid #736db8;
+  border-radius: 8px;
+}
+.webUpdate:hover {
+  background: #504a92;
+}
 .connection {
   position: relative;
   border-top: 1px solid var(--line);

@@ -280,8 +280,24 @@ test(
       await b.getByRole('alert').waitFor()
       await b.getByRole('button', { name: '重新加入' }).waitFor()
       await b.unroute('**/api/join')
+      const update = b.getByRole('button', { name: '有新版本，点击刷新' })
+      assert.equal(await a.locator('.webUpdate').count(), 0)
+      await b.route('**/api/channels?since=*', (route) =>
+        route.fulfill({ status: 204, headers: { 'X-SquadHub-Version': '9.9.9' } }),
+        { times: 1 },
+      )
       await b.reload()
+      await update.waitFor({ timeout: 24000 })
+      await b.locator('.connection').getByText('语音已连接').waitFor()
+      await b.route('**/api/join', async (route) => {
+        const res = await route.fetch()
+        await route.fulfill({ response: res, json: { ...(await res.json()), serverVersion: '9.9.9' } })
+      }, { times: 1 })
+      await Promise.all([b.waitForEvent('domcontentloaded'), update.click()])
+      await update.waitFor({ timeout: 24000 })
+      await Promise.all([b.waitForEvent('domcontentloaded'), update.click()])
       await b.getByRole('button', { name: '开麦', exact: true }).waitFor({ timeout: 24000 })
+      assert.equal(await update.count(), 0)
       assert.equal(await b.locator('.me b').innerText(), 'West')
       await b.getByRole('button', { name: '快捷键', exact: true }).click()
       assert.equal(await b.getByRole('button', { name: '设置关耳机' }).innerText(), 'F10')

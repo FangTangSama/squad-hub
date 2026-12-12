@@ -331,6 +331,15 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
           </>
         )}
       </div>
+      {session.updateAvailable && (
+        <button
+          className="webUpdate"
+          title="刷新会中断当前语音、直播和传输，可以稍后再点"
+          onClick={() => window.location.reload()}
+        >
+          有新版本，点击刷新
+        </button>
+      )}
       <div className="connection">
         <div>
           <Signal />

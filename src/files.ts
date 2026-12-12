@@ -13,6 +13,7 @@ export type Stored = {
   SHA: string
 }
 export type Profile = {
+  serverVersion?: string
   user: string
   members: string[]
   token: string

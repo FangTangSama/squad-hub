@@ -3,7 +3,8 @@ import { chimes } from './cues'
 import { preference } from './device'
 import { API, type Profile, message, RequestError } from './files'
 import { Hotkeys } from './keys'
-import { Voice } from './room'
+import { desktop, Voice } from './room'
+import { version as webVersion } from '../package.json'
 
 export type Channel = {
   id: string
@@ -17,7 +18,7 @@ export type Channel = {
   listeners?: string[]
   listenOnly: boolean
 }
-type Directory = { revision: string; channels: Channel[] }
+type Directory = { serverVersion?: string; revision: string; channels: Channel[] }
 
 export class Session {
   // This room never carries media. File signalling and presence survive voice switches.
@@ -31,6 +32,7 @@ export class Session {
   switching = false
   closed = false
   syncing = true
+  updateAvailable = false
   keys: Hotkeys
   drafts = new Map<string, string>()
   private seen = new Map<string, number>()
@@ -44,6 +46,7 @@ export class Session {
     public refresh: () => void,
     private notice: (s: string) => void,
   ) {
+    this.checkVersion(profile.serverVersion)
     this.voice = new Voice(
       () => {
         this.checkVoice()
@@ -91,7 +94,13 @@ export class Session {
     preference(this.pref(id), String(last))
     this.refresh()
   }
+  private checkVersion(version?: string | null) {
+    // Only a same-origin web page can load a new bundle by reloading.
+    if (!desktop && this.api.base === location.origin && version && version !== webVersion)
+      this.updateAvailable = true
+  }
   private directory(d: Directory) {
+    this.checkVersion(d.serverVersion)
     this.channels = d.channels
     this.revision = d.revision
     for (const c of d.channels)
@@ -134,18 +143,21 @@ export class Session {
     if (this.closed) return
     let delay = 0
     try {
-      const result = await this.api.json<Directory | undefined>(
-        '?since=' + encodeURIComponent(this.revision),
+      const response = await this.api.request(
+        '/api/channels?since=' + encodeURIComponent(this.revision),
         'GET',
+        {},
         undefined,
         AbortSignal.any([this.stop.signal, AbortSignal.timeout(35000)]),
       )
+      const result: Directory | undefined = response.status === 204 ? undefined : await response.json()
       if (this.closed) return
-      if (this.syncing) {
-        this.syncing = false
-        this.refresh()
-      }
+      const wasSyncing = this.syncing
+      const hadUpdate = this.updateAvailable
+      this.syncing = false
+      this.checkVersion(response.headers.get('X-SquadHub-Version'))
       if (result) this.directory(result)
+      else if (wasSyncing || hadUpdate !== this.updateAvailable) this.refresh()
     } catch (e) {
       if (this.closed) return
       if (e instanceof RequestError && e.status === 401) {
