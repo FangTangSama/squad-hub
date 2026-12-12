@@ -415,6 +415,64 @@ header h2 b {
 .post:hover > time {
   visibility: visible;
 }
+.chatMedia {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  max-width: min(100%, 460px);
+  grid-template-columns: minmax(0, 1fr);
+  margin: 5px 0;
+}
+.chatMedia small, .mediaStatus {
+  font-size: 12px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.chatPicture {
+  position: relative;
+  padding: 0;
+  max-width: 100%;
+  cursor: zoom-in;
+  overflow: hidden;
+}
+.chatPicture .lucide {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  background: #13151eaa;
+  color: white;
+  padding: 4px;
+  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+}
+.chatPicture:is(:hover, :focus-visible) .lucide {
+  opacity: 1;
+}
+.chatPicture img, .chatMedia video, .enlarged {
+  display: block;
+  max-width: 100%;
+  max-height: min(38vh, 320px);
+  object-fit: contain;
+  border-radius: 9px;
+}
+.chatMedia video {
+  width: 100%;
+  background: #101119;
+}
+.enlarged {
+  margin: auto;
+  max-height: 72dvh;
+}
+.playChatVideo {
+  background: #313550;
+  font-size: 13px;
+  padding: 18px;
+  color: #dce0ff;
+  white-space: normal;
+}
 .postText a {
   color: #87caff;
   text-decoration: underline;

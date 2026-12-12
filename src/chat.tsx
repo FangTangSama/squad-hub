@@ -15,10 +15,12 @@ import { Avatar } from './art'
 import { invoke } from '@tauri-apps/api/core'
 import { windows } from './audio'
 import { fragments } from './chatText'
+import { ChatMedia, type Attachment } from './chatMedia'
 import type { Session, Channel } from './session'
 import { message } from './files'
 
 type Entry = {
+  media?: Attachment
   id: number
   user: string
   text: string
@@ -54,6 +56,9 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   const path = '/' + c.id + '/messages'
   const before = pages.at(-1)
   const count = Array.from(text).length
+  function followLatest() {
+    if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight
+  }
   useEffect(() => {
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(14000)])
@@ -76,7 +81,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   }, [api, path, c.change, before, retry])
   useLayoutEffect(() => {
     if (!box.current || !data) return
-    if (follow.current) box.current.scrollTop = box.current.scrollHeight
+    followLatest()
     if (!box.current.scrollHeight || box.current.scrollHeight <= box.current.clientHeight + 40) {
       follow.current = true
       setBottom(true)
@@ -228,10 +233,15 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                         >
                           {text}
                         </a>
-                      ) : text,
+                      ) : (
+                        text
+                      ),
                     )}
                     {!!m.edited && <small>已编辑</small>}
                   </div>
+                  {m.media && (
+                    <ChatMedia api={api} path={path + '/' + m.id} media={m.media} resize={followLatest} />
+                  )}
                   {m.reactions.length > 0 && (
                     <div className="reactionRow">
                       {reactions.map((emoji) => {
@@ -344,7 +354,9 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
       <div className="compose">
         {(reply || editing) && (
           <div className="composeHint">
-            <span>{editing ? '正在编辑消息' : '回复 ' + reply!.user + ' · ' + reply!.text}</span>
+            <span>
+              {editing ? '正在编辑消息' : '回复 ' + reply!.user + ' · ' + (reply!.text || reply!.media?.name)}
+            </span>
             <button className="icon" aria-label="取消编辑或回复" onClick={cancel}>
               <X />
             </button>
