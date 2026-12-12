@@ -59,6 +59,9 @@ func (h *hub) initChannels() error {
  body TEXT NOT NULL, created INTEGER NOT NULL, edited INTEGER NOT NULL DEFAULT 0,
  reply INTEGER NOT NULL DEFAULT 0);
  CREATE INDEX IF NOT EXISTS by_channel ON messages(channel,id);
+ CREATE TABLE IF NOT EXISTS chat_media (
+ message INTEGER PRIMARY KEY, object TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+ mime TEXT NOT NULL, bytes INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS reactions (
  message INTEGER NOT NULL, author TEXT NOT NULL, emoji TEXT NOT NULL,
  PRIMARY KEY(message,author,emoji));
@@ -75,6 +78,8 @@ func (h *hub) channelRoutes(m *http.ServeMux) {
 		m.HandleFunc(pattern, h.auth(h.manageChannel))
 	}
 	m.HandleFunc("POST /api/channels/{channel}/join", h.auth(h.voiceToken))
+	m.HandleFunc("POST /api/channels/{channel}/messages/media", h.fileRequest(h.auth(h.uploadChatMedia)))
+	m.HandleFunc("GET /api/channels/{channel}/messages/{message}/media", h.fileRequest(h.auth(h.readChatMedia)))
 	for _, pattern := range []string{"GET /api/channels/{channel}/messages", "POST /api/channels/{channel}/messages",
 		"PATCH /api/channels/{channel}/messages/{message}", "DELETE /api/channels/{channel}/messages/{message}",
 		"POST /api/channels/{channel}/messages/{message}/react"} {

@@ -21,6 +21,7 @@ type message struct {
 	ParentUser string          `json:"parentUser"`
 	ParentText string          `json:"parentText"`
 	Reactions  json.RawMessage `json:"reactions"`
+	Media      *chatMedia      `json:"media,omitempty"`
 }
 
 func (h *hub) readMessages(w http.ResponseWriter, r *http.Request, user string) map[string]any {
@@ -41,9 +42,11 @@ func (h *hub) readMessages(w http.ResponseWriter, r *http.Request, user string) 
 		return nil
 	}
 	rows, e := h.db.Query(`SELECT m.id,m.author,m.body,m.created,m.edited,m.reply,
- COALESCE(p.author,''),COALESCE(substr(p.body,1,120),''),
+ COALESCE(p.author,''),COALESCE(NULLIF(substr(p.body,1,120),''), '[附件] ' || parent.name,''),
+ COALESCE(a.name,''),COALESCE(a.mime,''),COALESCE(a.bytes,0),
  (SELECT json_group_array(json_object('emoji',emoji,'user',author)) FROM reactions WHERE message=m.id)
  FROM messages m LEFT JOIN messages p ON m.reply=p.id AND m.channel=p.channel
+ LEFT JOIN chat_media a ON a.message=m.id LEFT JOIN chat_media parent ON parent.message=p.id
  WHERE m.channel=? AND m.id<? ORDER BY m.id DESC LIMIT 51`, c.ID, before)
 	if e != nil {
 		http.Error(w, "读取消息失败", 500)
@@ -54,11 +57,15 @@ func (h *hub) readMessages(w http.ResponseWriter, r *http.Request, user string) 
 	for rows.Next() {
 		var m message
 		var reactions string
-		if rows.Scan(&m.ID, &m.User, &m.Text, &m.Created, &m.Edited, &m.Reply, &m.ParentUser, &m.ParentText, &reactions) != nil {
+		var a chatMedia
+		if rows.Scan(&m.ID, &m.User, &m.Text, &m.Created, &m.Edited, &m.Reply, &m.ParentUser, &m.ParentText, &a.Name, &a.Mime, &a.Size, &reactions) != nil {
 			http.Error(w, "读取消息失败", 500)
 			return nil
 		}
 		m.Reactions = json.RawMessage(reactions)
+		if a.Name != "" {
+			m.Media = &a
+		}
 		items = append(items, m)
 	}
 	if rows.Err() != nil {
@@ -73,6 +80,12 @@ func (h *hub) readMessages(w http.ResponseWriter, r *http.Request, user string) 
 	return map[string]any{"messages": items, "more": more}
 }
 
+type chatInput struct {
+	Text  string `json:"text"`
+	Reply int64  `json:"reply"`
+	Emoji string `json:"emoji"`
+}
+
 func (h *hub) chat(w http.ResponseWriter, r *http.Request, user string) {
 	if r.Method == "GET" {
 		if data := h.readMessages(w, r, user); data != nil {
@@ -80,14 +93,14 @@ func (h *hub) chat(w http.ResponseWriter, r *http.Request, user string) {
 		}
 		return
 	}
-	var in struct {
-		Text  string `json:"text"`
-		Reply int64  `json:"reply"`
-		Emoji string `json:"emoji"`
-	}
+	var in chatInput
 	if (r.Method == "POST" || r.Method == "PATCH") && !decode(w, r, &in) {
 		return
 	}
+	h.saveChat(w, r, user, in, nil)
+}
+
+func (h *hub) saveChat(w http.ResponseWriter, r *http.Request, user string, in chatInput, media *chatMedia) {
 	h.channels.Lock()
 	defer h.channels.Unlock()
 	c, ok := h.permitted(w, r, user, "text")
@@ -97,7 +110,7 @@ func (h *hub) chat(w http.ResponseWriter, r *http.Request, user string) {
 	in.Text = strings.TrimSpace(in.Text)
 	mid := r.PathValue("message")
 	if mid == "" || r.Method == "PATCH" {
-		if len(in.Text) == 0 || utf8.RuneCountInString(in.Text) > 2000 || strings.ContainsRune(in.Text, 0) {
+		if (in.Text == "" && media == nil && mid == "") || utf8.RuneCountInString(in.Text) > 2000 || strings.ContainsRune(in.Text, 0) {
 			http.Error(w, "消息需要 1 至 2000 个字符", 400)
 			return
 		}
@@ -110,10 +123,11 @@ func (h *hub) chat(w http.ResponseWriter, r *http.Request, user string) {
 	}
 	defer tx.Rollback()
 	var msgID int64
+	var object string
 	if mid != "" {
 		var owner string
 		msgID, e = strconv.ParseInt(mid, 10, 64)
-		if e != nil || msgID <= 0 || tx.QueryRow("SELECT author FROM messages WHERE channel=? AND id=?", c.ID, msgID).Scan(&owner) != nil {
+		if e != nil || msgID <= 0 || tx.QueryRow("SELECT author,COALESCE(a.object,'') FROM messages m LEFT JOIN chat_media a ON m.id=a.message WHERE m.channel=? AND m.id=?", c.ID, msgID).Scan(&owner, &object) != nil {
 			http.Error(w, "消息不存在", 404)
 			return
 		}
@@ -136,12 +150,22 @@ func (h *hub) chat(w http.ResponseWriter, r *http.Request, user string) {
 		if e == nil {
 			msgID, e = res.LastInsertId()
 		}
+		if e == nil && media != nil {
+			_, e = tx.Exec("INSERT INTO chat_media(message,object,name,mime,bytes) VALUES(?,?,?,?,?)", msgID, media.object, media.Name, media.Mime, media.Size)
+		}
 	case r.Method == "DELETE":
 		_, e = tx.Exec("DELETE FROM reactions WHERE message=?", msgID)
+		if e == nil && object != "" {
+			_, e = tx.Exec("DELETE FROM chat_media WHERE message=?", msgID)
+		}
 		if e == nil {
 			_, e = tx.Exec("DELETE FROM messages WHERE id=? AND channel=?", msgID, c.ID)
 		}
 	case r.Method == "PATCH":
+		if in.Text == "" && object == "" {
+			http.Error(w, "文字消息不能为空", 400)
+			return
+		}
 		_, e = tx.Exec("UPDATE messages SET body=?,edited=? WHERE id=? AND channel=?", in.Text, time.Now().UnixMilli(), msgID, c.ID)
 	default:
 		if !slices.Contains([]string{"👍", "❤️", "😂", "🔥", "👀", "✅"}, in.Emoji) {
@@ -164,5 +188,11 @@ func (h *hub) chat(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	h.channels.changed()
+	if media != nil {
+		media.committed = true
+	}
+	if r.Method == "DELETE" && object != "" {
+		h.removeChatObject(object)
+	}
 	respond(w, map[string]int64{"id": msgID})
 }
