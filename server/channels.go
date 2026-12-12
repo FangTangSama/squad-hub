@@ -126,6 +126,8 @@ func (h *hub) permitted(w http.ResponseWriter, r *http.Request, user, kind strin
 	return c, true
 }
 func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
+	// Keep idle 204 polls bodyless for older clients.
+	w.Header().Set("X-SquadHub-Version", serverVersion)
 	s := &h.channels
 	s.Lock()
 	if r.URL.Query().Get("since") == s.revision {
@@ -169,7 +171,7 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "读取频道失败", 500)
 		return
 	}
-	respond(w, map[string]any{"revision": s.revision, "channels": list})
+	respond(w, map[string]any{"serverVersion": serverVersion, "revision": s.revision, "channels": list})
 }
 
 func (h *hub) voiceToken(w http.ResponseWriter, r *http.Request, user string) {

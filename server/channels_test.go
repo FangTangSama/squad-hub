@@ -59,6 +59,20 @@ func field[T any](t *testing.T, data []byte, key string) T {
 	return v
 }
 
+func TestServerVersion(t *testing.T) {
+	x := setupChannels(t)
+	login := x.call(200, "West", "POST", "join", "")
+	r := httptest.NewRequest("GET", "/api/channels?since=old-revision", nil)
+	r.Header.Set("Authorization", "Bearer "+x.Members["West"])
+	w := httptest.NewRecorder()
+	x.handler.ServeHTTP(w, r)
+	if serverVersion == "" || field[string](t, login, "serverVersion") != serverVersion ||
+		field[string](t, w.Body.Bytes(), "serverVersion") != serverVersion ||
+		w.Header().Get("X-SquadHub-Version") != serverVersion {
+		t.Fatal("inconsistent server version")
+	}
+}
+
 func TestRoomGrants(t *testing.T) {
 	x := setupChannels(t)
 	if x.Owner != "North" {

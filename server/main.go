@@ -31,6 +31,8 @@ import (
 var frontend embed.FS
 var b64 = base64.RawURLEncoding
 
+const serverVersion = "0.3.1"
+
 type config struct {
 	Key, Secret, Storage, Volume string
 	Owner                        string
@@ -192,7 +194,7 @@ func (h *hub) routes() http.Handler {
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		respond(w, map[string]any{"user": user, "members": names, "token": h.token(user, "squad", speaker),
+		respond(w, map[string]any{"serverVersion": serverVersion, "user": user, "members": names, "token": h.token(user, "squad", speaker),
 			"busToken": h.token(user, "squad-files", signalling), "owner": user == h.Owner, "storage": h.available()})
 	}))
 	h.channelRoutes(m)
