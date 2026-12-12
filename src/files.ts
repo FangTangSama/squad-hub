@@ -12,7 +12,14 @@ export type Stored = {
   Created: number
   SHA: string
 }
-export type Profile = { user: string; members: string[]; token: string; storage: boolean }
+export type Profile = {
+  user: string
+  members: string[]
+  token: string
+  busToken: string
+  owner: boolean
+  storage: boolean
+}
 export type Status = (label: string, n: number, total: number) => void
 const step = 4 * 1024 * 1024
 export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -77,6 +84,18 @@ export class API {
   async join(): Promise<Profile> {
     return (await this.request('/api/join', 'POST', {}, undefined, AbortSignal.timeout(15000))).json()
   }
+  async json<T>(path: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<T> {
+    const body =
+      data === undefined ? undefined : new Blob([JSON.stringify(data)], { type: 'application/json' })
+    const res = await this.request(
+      '/api/channels' + path,
+      method,
+      {},
+      body,
+      signal ?? AbortSignal.timeout(15000),
+    )
+    return res.status === 204 ? (undefined as T) : res.json()
+  }
   async list(): Promise<{ files: Stored[]; storage: boolean }> {
     return (await this.request('/api/files')).json()
   }
@@ -95,8 +114,7 @@ export class API {
       {
         ...tus,
         'Upload-Length': String(f.size),
-        'Upload-Metadata':
-          'filename ' + meta(f.name) + ',recipient ' + meta(to) + ',sha256 ' + meta(hash),
+        'Upload-Metadata': 'filename ' + meta(f.name) + ',recipient ' + meta(to) + ',sha256 ' + meta(hash),
       },
       undefined,
       signal,

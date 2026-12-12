@@ -7,7 +7,7 @@ mkdir -p "$state"
 if [ ! -f "$state/hub.json" ]; then
     printf 'Mac mini 的 Tailscale IPv4 地址，形如 100.x.y.z  '
     read -r ip
-    printf '小队成员昵称，用英文逗号分隔，例如 North,West,East  '
+    printf '小队成员昵称，第一个是房主。用英文逗号分隔，例如 North,West,East  '
     read -r names
     printf '已挂载的存储目录，可将文件夹拖到终端后去掉转义符，直接回车使用内置磁盘  '
     read -r storage

@@ -1,0 +1,238 @@
+import { Room, RoomEvent, ConnectionState } from 'livekit-client'
+import { chimes } from './cues'
+import { preference } from './device'
+import { API, type Profile, message, RequestError } from './files'
+import { Hotkeys } from './keys'
+import { Voice } from './room'
+
+export type Channel = {
+  id: string
+  kind: 'text' | 'voice'
+  name: string
+  private: boolean
+  members?: string[]
+  version: number
+  last: number
+  change: number
+  listeners?: string[]
+  listenOnly: boolean
+}
+type Directory = { revision: string; channels: Channel[] }
+
+export class Session {
+  // This room never carries media. File signalling and presence survive voice switches.
+  bus = new Room({ adaptiveStream: false, dynacast: false })
+  voice: Voice
+  voiceId = ''
+  private voiceVersion = 0
+  private revision = ''
+  channels: Channel[] = []
+  remembered = false
+  switching = false
+  closed = false
+  syncing = true
+  keys: Hotkeys
+  drafts = new Map<string, string>()
+  private seen = new Map<string, number>()
+  private stop = new AbortController()
+  private updateTimer?: number
+  private presence = ''
+  private readonly levels = new Map<string, number>()
+  constructor(
+    public api: API,
+    public profile: Profile,
+    public refresh: () => void,
+    private notice: (s: string) => void,
+  ) {
+    this.voice = new Voice(
+      () => {
+        this.checkVoice()
+        refresh()
+      },
+      notice,
+      this.levels,
+    )
+    this.keys = new Hotkeys(
+      () => (this.voiceId && !this.switching ? this.voice : undefined),
+      notice,
+      refresh,
+    )
+    this.bus
+      .on(RoomEvent.ParticipantConnected, refresh)
+      .on(RoomEvent.ParticipantDisconnected, refresh)
+      .on(RoomEvent.ParticipantAttributesChanged, refresh)
+      .on(RoomEvent.ConnectionStateChanged, refresh)
+      .on(RoomEvent.Reconnected, () => this.announce())
+      .on(RoomEvent.Disconnected, () => {
+        if (!this.closed) {
+          this.notice('小队连接已断开，请重新加入')
+          void this.dispose()
+        }
+      })
+  }
+  private get ws() {
+    return this.api.base.replace(/^http/, 'ws')
+  }
+  get current() {
+    return this.channels.find((c) => c.id === this.voiceId)
+  }
+  get online() {
+    return this.bus.state === ConnectionState.Connected
+  }
+  private pref(id: string) {
+    return 'squadhub.seen.' + JSON.stringify([this.api.base, this.profile.user, id])
+  }
+  unread(c: Channel) {
+    return c.last > (this.seen.get(c.id) ?? 0)
+  }
+  mark(id: string, last: number) {
+    if (last <= (this.seen.get(id) ?? 0)) return
+    this.seen.set(id, last)
+    preference(this.pref(id), String(last))
+    this.refresh()
+  }
+  private directory(d: Directory) {
+    this.channels = d.channels
+    this.revision = d.revision
+    for (const c of d.channels)
+      if (c.kind === 'text' && !this.seen.has(c.id))
+        this.seen.set(c.id, Number(preference(this.pref(c.id))) || 0)
+    for (const id of this.drafts.keys()) if (!this.channels.some((c) => c.id === id)) this.drafts.delete(id)
+    this.checkVoice()
+    this.refresh()
+  }
+  private checkVoice() {
+    if (
+      this.voiceId &&
+      !this.switching &&
+      !this.closed &&
+      (this.current?.version !== this.voiceVersion || this.voice.closed)
+    ) {
+      this.notice(
+        this.voice.closed ? '语音连接已断开，可以点击频道重新加入' : '频道设置已变更，已离开原语音房',
+      )
+      void this.move('')
+    }
+  }
+  private announce() {
+    // Other members only see public voice locations. Never announce a private room ID.
+    this.presence = this.current && !this.current.private ? this.current.id : ''
+    if (this.online) void this.bus.localParticipant.setAttributes({ voice: this.presence }).catch(() => {})
+  }
+  async start() {
+    if (!this.profile.busToken) throw Error('请先将小队服务器升级到 0.3.0')
+    this.directory(await this.api.json<Directory>(''))
+    await this.bus.connect(this.ws, this.profile.busToken, { autoSubscribe: false })
+    if (this.closed) throw Error('连接已关闭')
+    await this.move('lobby', this.profile.token)
+    if (this.closed) throw Error('连接已关闭')
+    await this.keys.start()
+    this.syncing = false
+    void this.poll()
+  }
+  private async poll() {
+    if (this.closed) return
+    let delay = 0
+    try {
+      const result = await this.api.json<Directory | undefined>(
+        '?since=' + encodeURIComponent(this.revision),
+        'GET',
+        undefined,
+        AbortSignal.any([this.stop.signal, AbortSignal.timeout(35000)]),
+      )
+      if (this.closed) return
+      if (this.syncing) {
+        this.syncing = false
+        this.refresh()
+      }
+      if (result) this.directory(result)
+    } catch (e) {
+      if (this.closed) return
+      if (e instanceof RequestError && e.status === 401) {
+        this.notice('登录已失效，请重新加入')
+        void this.dispose()
+        return
+      }
+      if (!this.syncing) {
+        this.syncing = true
+        this.refresh()
+      }
+      delay = 2500
+    }
+    if (!this.closed) this.updateTimer = window.setTimeout(() => void this.poll(), delay)
+  }
+  async move(id: string, firstToken?: string) {
+    if (this.switching || this.closed || (id === this.voiceId && !this.voice.closed)) return false
+    const target = this.channels.find((c) => c.kind === 'voice' && c.id === id)
+    if (id && !target) return false
+    this.switching = true
+    if (this.voice.ptt && this.voiceId) this.voice.mic(false)
+    this.refresh()
+    const deaf = this.voice.deaf
+    try {
+      const grant = firstToken
+        ? { token: firstToken, version: 1, listenOnly: false }
+        : id
+          ? await this.api.json<{ token: string; version: number; listenOnly: boolean }>(
+              '/' + id + '/join',
+              'POST',
+            )
+          : undefined
+      if (this.closed) return false
+      if (grant && this.channels.find((c) => c.id === id)?.version !== grant.version)
+        throw Error('频道刚刚更新，请重试')
+      this.voiceId = ''
+      if (!firstToken) {
+        // Stop all local capture before opening another media session.
+        await this.voice.leave().catch(() => {})
+        this.announce()
+        if (this.closed) return false
+        this.voice = new Voice(
+          () => {
+            this.checkVoice()
+            this.refresh()
+          },
+          this.notice,
+          this.levels,
+        )
+      }
+      if (!grant) return true
+      this.voice.deaf = deaf
+      this.voice.listenOnly = grant.listenOnly
+      this.voice.board.output(deaf)
+      chimes.deaf = deaf
+      this.voice.ptt = this.keys.ptt
+      try {
+        await this.voice.connect(this.ws, grant.token)
+        if (
+          this.closed ||
+          this.voice.closed ||
+          this.channels.find((c) => c.id === id)?.version !== grant.version
+        )
+          throw Error('语音连接已关闭或频道已变更')
+        this.voiceId = id
+        this.voiceVersion = grant.version
+        this.announce()
+        return true
+      } catch (e) {
+        await this.voice.leave().catch(() => {})
+        throw e
+      }
+    } catch (e) {
+      if (!this.closed) this.notice('未能加入语音 · ' + message(e))
+      return false
+    } finally {
+      this.switching = false
+      this.checkVoice()
+      this.refresh()
+    }
+  }
+  async dispose() {
+    if (this.closed) return
+    this.closed = true
+    clearTimeout(this.updateTimer)
+    this.stop.abort()
+    this.refresh()
+    await Promise.allSettled([this.keys.dispose(), this.voice.leave(), this.bus.disconnect()])
+  }
+}

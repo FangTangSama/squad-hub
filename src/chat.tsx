@@ -1,0 +1,367 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  ArrowDown,
+  Check,
+  Hash,
+  LockKeyhole,
+  Pencil,
+  Reply,
+  SendHorizontal,
+  SmilePlus,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { Avatar } from './art'
+import type { Session, Channel } from './session'
+import { message } from './files'
+
+type Entry = {
+  id: number
+  user: string
+  text: string
+  created: number
+  edited: number
+  reply: number
+  parentText: string
+  parentUser: string
+  reactions: { user: string; emoji: string }[]
+}
+type History = { messages: Entry[]; more: boolean }
+const reactions = ['👍', '❤️', '😂', '🔥', '👀', '✅']
+const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+const date = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
+
+export function Chat({ session, channel: c }: { session: Session; channel: Channel }) {
+  const { api, profile } = session
+  const [data, setData] = useState<History>()
+  const [pages, page] = useState<number[]>([])
+  const [text, write] = useState(session.drafts.get(c.id) ?? '')
+  const [editing, edit] = useState<number>()
+  const [reply, quote] = useState<Entry>()
+  const [menu, react] = useState<number>()
+  const [remove, confirm] = useState<number>()
+  const [error, fail] = useState('')
+  const [loading, load] = useState(true)
+  const [busy, working] = useState(false)
+  const [retry, refresh] = useState(0)
+  const [bottom, setBottom] = useState(true)
+  const area = useRef<HTMLTextAreaElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const path = '/' + c.id + '/messages'
+  const before = pages.at(-1)
+  const count = Array.from(text).length
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(14000)])
+    load(true)
+    api
+      .json<History>(path + (before ? '?before=' + before : ''), 'GET', undefined, signal)
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setData(result)
+          load(false)
+        }
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          fail(message(e))
+          load(false)
+        }
+      })
+    return () => controller.abort()
+  }, [api, path, c.change, before, retry])
+  useLayoutEffect(() => {
+    if (!box.current || !data) return
+    if (follow.current) box.current.scrollTop = box.current.scrollHeight
+    if (!box.current.scrollHeight || box.current.scrollHeight <= box.current.clientHeight + 40) {
+      follow.current = true
+      setBottom(true)
+    }
+  }, [data])
+  useEffect(() => {
+    const mark = () => {
+      if (!before && bottom && data && document.visibilityState === 'visible')
+        session.mark(c.id, data.messages.at(-1)?.id ?? 0)
+    }
+    mark()
+    document.addEventListener('visibilitychange', mark)
+    return () => document.removeEventListener('visibilitychange', mark)
+  }, [session, c.id, data, bottom, before])
+  function navigate(next: number[]) {
+    react(undefined)
+    confirm(undefined)
+    setData(undefined)
+    follow.current = true
+    setBottom(true)
+    page(next)
+  }
+  function change(value: string) {
+    write(value)
+    if (!editing) session.drafts.set(c.id, value)
+  }
+  function cancel() {
+    if (editing) write(session.drafts.get(c.id) ?? '')
+    edit(undefined)
+    quote(undefined)
+  }
+  async function action(tail: string, method: string, body?: unknown) {
+    if (busy) return false
+    working(true)
+    fail('')
+    try {
+      await api.json(path + tail, method, body)
+      confirm(undefined)
+      react(undefined)
+      refresh((n) => n + 1)
+      return true
+    } catch (e) {
+      fail(message(e))
+      return false
+    } finally {
+      working(false)
+    }
+  }
+  async function submit() {
+    if (!text.trim() || count > 2000 || busy) return
+    const ok = editing
+      ? await action('/' + editing, 'PATCH', { text })
+      : await action('', 'POST', { text, reply: reply?.id })
+    if (ok) {
+      if (!editing) {
+        if (pages.length) navigate([])
+        follow.current = true
+        setBottom(true)
+        session.drafts.delete(c.id)
+        write('')
+      }
+      cancel()
+      requestAnimationFrame(() => area.current?.focus())
+    }
+  }
+  const list = data?.messages ?? []
+  return (
+    <div className="chat">
+      <div
+        ref={box}
+        className="timeline"
+        aria-label="消息列表"
+        onScroll={(e) => {
+          const el = e.currentTarget
+          follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 60
+          setBottom(follow.current)
+        }}
+      >
+        {data && !data.more && (
+          <div className="chatIntro">
+            <div>{c.private ? <LockKeyhole /> : <Hash />}</div>
+            <h3>{c.name}</h3>
+            <p>
+              {c.private
+                ? '只有获准加入的成员能看到这个频道的消息。'
+                : '这里是频道的起点，和小队打个招呼吧。'}
+            </p>
+          </div>
+        )}
+        {data?.more && (
+          <button className="history" onClick={() => navigate([...pages, list[0].id])}>
+            查看更早的消息
+          </button>
+        )}
+        {!data && loading && <p className="history">正在读取聊天记录…</p>}
+        {list.map((m, i) => {
+          const prev = list[i - 1],
+            day = date.format(m.created)
+          const divider = !prev || date.format(prev.created) !== day
+          const mine = m.user === profile.user
+          const group = !divider && !m.reply && prev.user === m.user && m.created - prev.created < 180000
+          return (
+            <div key={m.id}>
+              {divider && <div className="day">{day}</div>}
+              <article
+                className={
+                  'post' + (group ? ' grouped' : '') + (menu === m.id || remove === m.id ? ' active' : '')
+                }
+              >
+                {!group ? (
+                  <Avatar index={Math.max(profile.members.indexOf(m.user), 0)} />
+                ) : (
+                  <time>{clock.format(m.created)}</time>
+                )}
+                <div className="postContent">
+                  {!!m.reply && (
+                    <div className="quote">
+                      <Reply />
+                      {m.parentUser ? (
+                        <>
+                          <b>{m.parentUser}</b>
+                          {m.parentText}
+                        </>
+                      ) : (
+                        '原消息已删除'
+                      )}
+                    </div>
+                  )}
+                  {!group && (
+                    <div className="postTitle">
+                      <b>{m.user}</b>
+                      {mine && <small>我</small>}
+                      <time title={new Date(m.created).toLocaleString()}>{clock.format(m.created)}</time>
+                    </div>
+                  )}
+                  <div className="postText">
+                    {m.text}
+                    {!!m.edited && <small>已编辑</small>}
+                  </div>
+                  {m.reactions.length > 0 && (
+                    <div className="reactionRow">
+                      {reactions.map((emoji) => {
+                        const names = m.reactions.filter((r) => r.emoji === emoji).map((r) => r.user)
+                        return names.length ? (
+                          <button
+                            key={emoji}
+                            title={names.join('、')}
+                            aria-pressed={names.includes(profile.user)}
+                            onClick={() => void action('/' + m.id + '/react', 'POST', { emoji })}
+                          >
+                            {emoji} {names.length}
+                          </button>
+                        ) : null
+                      })}
+                    </div>
+                  )}
+                  {menu === m.id && (
+                    <div className="emojiList">
+                      {reactions.map((emoji) => (
+                        <button
+                          key={emoji}
+                          onClick={() => void action('/' + m.id + '/react', 'POST', { emoji })}
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {remove === m.id && (
+                    <div className="confirmDelete">
+                      确定删除这条消息？
+                      <button onClick={() => confirm(undefined)}>取消</button>
+                      <button className="dangerText" onClick={() => void action('/' + m.id, 'DELETE')}>
+                        确认删除
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="postTools">
+                  <button title="添加回应" onClick={() => react(menu === m.id ? undefined : m.id)}>
+                    <SmilePlus />
+                  </button>
+                  <button
+                    title="回复"
+                    onClick={() => {
+                      cancel()
+                      quote(m)
+                      area.current?.focus()
+                    }}
+                  >
+                    <Reply />
+                  </button>
+                  {mine && (
+                    <button
+                      title="编辑消息"
+                      onClick={() => {
+                        quote(undefined)
+                        edit(m.id)
+                        write(m.text)
+                        area.current?.focus()
+                      }}
+                    >
+                      <Pencil />
+                    </button>
+                  )}
+                  {(mine || profile.owner) && (
+                    <button title="删除消息" onClick={() => confirm(m.id)}>
+                      <Trash2 />
+                    </button>
+                  )}
+                </div>
+              </article>
+            </div>
+          )
+        })}
+        {pages.length > 0 && (
+          <button className="history" onClick={() => navigate(pages.slice(0, -1))}>
+            查看更新的消息
+          </button>
+        )}
+      </div>
+      {(!!before || !bottom) && (
+        <button
+          className="toLatest"
+          onClick={() => {
+            follow.current = true
+            setBottom(true)
+            if (before) navigate([])
+            else if (box.current) box.current.scrollTop = box.current.scrollHeight
+          }}
+        >
+          <ArrowDown />
+          回到最新
+        </button>
+      )}
+      {error && (
+        <div className="chatError" role="alert">
+          {error}
+          <button
+            onClick={() => {
+              fail('')
+              refresh((n) => n + 1)
+            }}
+          >
+            刷新
+          </button>
+        </div>
+      )}
+      <div className="compose">
+        {(reply || editing) && (
+          <div className="composeHint">
+            <span>{editing ? '正在编辑消息' : '回复 ' + reply!.user + ' · ' + reply!.text}</span>
+            <button className="icon" aria-label="取消编辑或回复" onClick={cancel}>
+              <X />
+            </button>
+          </div>
+        )}
+        <div>
+          <textarea
+            ref={area}
+            rows={1}
+            aria-label="输入消息"
+            placeholder={'发消息到 #' + c.name}
+            readOnly={busy}
+            value={text}
+            onChange={(e) => change(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (e.key === 'Escape') cancel()
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                void submit()
+              }
+            }}
+          />
+          <button
+            className="icon"
+            title={editing ? '保存编辑' : '发送消息'}
+            disabled={busy || !text.trim() || count > 2000}
+            onClick={() => void submit()}
+          >
+            {editing ? <Check /> : <SendHorizontal />}
+          </button>
+        </div>
+      </div>
+      <small className={'composeHelp' + (count > 2000 ? ' dangerText' : '')}>
+        {count > 1800 ? count + ' / 2000' : 'Enter 发送 · Shift + Enter 换行'}
+      </small>
+    </div>
+  )
+}

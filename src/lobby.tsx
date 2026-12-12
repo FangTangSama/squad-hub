@@ -2,6 +2,11 @@ import { useRef, useState, useEffect } from 'react'
 import { Track, ConnectionState } from 'livekit-client'
 import {
   ChevronDown,
+  Hash,
+  LockKeyhole,
+  Plus,
+  Pencil,
+  Video,
   Headphones,
   Keyboard,
   Maximize,
@@ -17,11 +22,14 @@ import {
   X,
 } from 'lucide-react'
 import type { Session } from './account'
-import type { Voice } from './room'
+import { streamOf, type Voice } from './room'
+import type { Editor } from './channels'
+import type { Channel } from './session'
+import { keyName } from './keys'
 import { Avatar, Stars, Planet, theme } from './art'
 import { Modal } from './options'
 
-function Player({ v }: { v: Voice }) {
+export function Player({ v }: { v: Voice }) {
   const video = useRef<HTMLVideoElement>(null),
     track = v.video
   const [stats, setStats] = useState('')
@@ -117,7 +125,7 @@ export function Stage({
         {list.map((p, i) => {
           const name = p.identity,
             idx = Math.max(0, profile.members.indexOf(name))
-          const sharing = !!p.getTrackPublication(Track.Source.ScreenShare)
+          const sharing = streamOf(p)
           const speaking = p.isSpeaking && p.isMicrophoneEnabled
           return (
             <button
@@ -147,7 +155,7 @@ export function Stage({
               {sharing ? (
                 <span className="live">
                   <Radio />
-                  直播中
+                  {p.getTrackPublication(Track.Source.Camera) ? '摄像头' : '直播中'}
                 </span>
               ) : (
                 <span className="tileAction">{i ? <SlidersHorizontal /> : <Settings />}</span>
@@ -166,17 +174,122 @@ type RosterProps = {
   watch: (id: string) => void
   edit: (id: string) => void
   settings: (page: 'audio' | 'keys' | 'device') => void
-  home: () => void
+  choose: (c: Channel) => void
+  manage: (e: Editor) => void
   tab: string
+  textId: string
 }
-export function Roster({ session, watch, edit, settings, home, tab }: RosterProps) {
+export function Roster({ session, watch, edit, settings, choose, manage, tab, textId }: RosterProps) {
   const { profile, voice: v } = session
   const peers = v.room.remoteParticipants
+  const all = session.bus.remoteParticipants
   const [showOffline, setOffline] = useState(true)
   const self = v.room.localParticipant
-  const online = [profile.user, ...profile.members.filter((n) => peers.has(n))]
-  const offline = profile.members.filter((n) => n !== profile.user && !peers.has(n))
-  const connected = v.room.state === ConnectionState.Connected
+  const here = session.voiceId ? [profile.user, ...profile.members.filter((n) => peers.has(n))] : []
+  const online = [profile.user, ...profile.members.filter((n) => all.has(n) || peers.has(n))]
+  const offline = profile.members.filter((n) => !online.includes(n))
+  const connected = !!session.voiceId && v.room.state === ConnectionState.Connected
+  function location(id: string) {
+    if (here.includes(id)) return session.voiceId
+    if (id === profile.user) return ''
+    const attr = all.get(id)?.attributes.voice
+    return (
+      session.channels.find(
+        (c) => c.id === attr && c.kind === 'voice' && !c.private && c.id !== session.voiceId,
+      )?.id ?? ''
+    )
+  }
+  function person(id: string) {
+    const mine = id === profile.user,
+      p = mine ? self : peers.get(id)
+    const live = p && streamOf(p)
+    return (
+      <div key={id} className={'member ' + (v.watching === id ? 'watching' : '')}>
+        <button
+          className={'person ' + (p?.isSpeaking && p.isMicrophoneEnabled ? 'talking' : '')}
+          onClick={() => (mine ? settings('device') : edit(id))}
+        >
+          <Avatar index={profile.members.indexOf(id)} />
+          <b>{id}</b>
+          {mine && <small>我</small>}
+          {mine && v.deaf && <Headphones />}
+          {p && !p.isMicrophoneEnabled && <MicOff />}
+        </button>
+        {live && (
+          <button className="watch" onClick={() => watch(mine || v.watching === id ? '' : id)}>
+            {p.getTrackPublication(Track.Source.Camera) ? <Video /> : <MonitorPlay />}
+            {mine ? '我的预览' : v.watching === id ? '停止观看' : '观看直播'}
+          </button>
+        )}
+      </div>
+    )
+  }
+  const other = online.filter((n) => !location(n))
+  function section(kind: Channel['kind']) {
+    const voice = kind === 'voice'
+    const title = voice ? '语音频道' : '文字频道'
+    return (
+      <>
+        <div className="line sectionName">
+          {title}
+          {voice && (
+            <span>
+              {online.length} / {profile.members.length}
+            </span>
+          )}
+          {profile.owner && (
+            <button className="icon addChannel" title={'新建' + title} onClick={() => manage({ kind })}>
+              <Plus />
+            </button>
+          )}
+        </div>
+        {session.channels
+          .filter((c) => c.kind === kind)
+          .map((c) => {
+            const joined = voice && session.voiceId === c.id
+            const selected = voice ? joined && tab === 'voice' : tab === 'chat' && c.id === textId
+            const unread = !voice && session.unread(c)
+            return (
+              <div key={c.id} className="channelGroup">
+                <div
+                  className={
+                    'channelRow' +
+                    (selected ? ' selected' : '') +
+                    (joined ? ' joined' : '') +
+                    (unread ? ' unread' : '')
+                  }
+                >
+                  <button
+                    className="channel"
+                    disabled={voice && session.switching}
+                    onClick={() => choose(c)}
+                    aria-label={(voice ? '进入语音频道 ' : '打开文字频道 ') + c.name}
+                    aria-current={selected ? 'page' : undefined}
+                    title={c.name}
+                  >
+                    {voice ? <Volume2 /> : <Hash />}
+                    <b>{c.name}</b>
+                    {c.private && <LockKeyhole className="privateMark" />}
+                    {c.listenOnly && <Headphones className="privateMark" />}
+                    {unread && <i title="有未读消息" />}
+                  </button>
+                  {profile.owner && !['lobby', 'general'].includes(c.id) && (
+                    <button
+                      className="icon editChannel"
+                      title={'编辑频道 ' + c.name}
+                      onClick={() => manage({ kind, channel: c })}
+                    >
+                      <Pencil />
+                    </button>
+                  )}
+                </div>
+                {voice && online.filter((n) => location(n) === c.id).map(person)}
+              </div>
+            )
+          })}
+      </>
+    )
+  }
   return (
     <aside className="roster">
       <div className="banner">
@@ -187,51 +300,14 @@ export function Roster({ session, watch, edit, settings, home, tab }: RosterProp
         <span>{new URL(session.api.base).hostname}</span>
       </div>
       <div className="people">
-        <div className="line sectionName">
-          语音频道
-          <span>
-            {online.length} / {profile.members.length}
-          </span>
-        </div>
-        <button
-          className={'channel ' + (tab === 'voice' ? 'selected' : '')}
-          onClick={home}
-          aria-label="语音频道"
-        >
-          <Volume2 />
-          小队大厅
-        </button>
-        {online.map((id, i) => {
-          const mine = id === profile.user,
-            p = mine ? self : peers.get(id)!
-          const live = p.getTrackPublication(Track.Source.ScreenShare)
-          return (
-            <div key={id} className={'member ' + (v.watching === id ? 'watching' : '')}>
-              <button
-                className={'person ' + (p.isSpeaking && p.isMicrophoneEnabled ? 'talking' : '')}
-                onClick={() => (mine ? settings('device') : edit(id))}
-              >
-                <Avatar index={profile.members.indexOf(id)} />
-                <b>{id}</b>
-                {mine && <small>我</small>}
-                {mine && v.deaf && <Headphones />}
-                {!p.isMicrophoneEnabled && <MicOff />}
-              </button>
-              {live && !mine && (
-                <button className="watch" onClick={() => watch(v.watching === id ? '' : id)}>
-                  <MonitorPlay />
-                  {v.watching === id ? '停止观看' : '观看直播'}
-                </button>
-              )}
-              {live && mine && (
-                <button className="watch" onClick={() => watch('')}>
-                  <MonitorPlay />
-                  我的预览
-                </button>
-              )}
-            </div>
-          )
-        })}
+        {section('text')}
+        {section('voice')}
+        {other.length > 0 && (
+          <>
+            <div className="line sectionName">在线 · {other.length}</div>
+            {other.map(person)}
+          </>
+        )}
         {offline.length > 0 && (
           <>
             <button
@@ -258,23 +334,34 @@ export function Roster({ session, watch, edit, settings, home, tab }: RosterProp
       <div className="connection">
         <div>
           <Signal />
-          <strong>{connected ? '语音已连接' : '正在重连'}</strong>
+          <strong>
+            {session.switching
+              ? '正在切换语音'
+              : connected
+                ? '语音已连接'
+                : session.voiceId
+                  ? '正在重连'
+                  : '未连接语音'}
+          </strong>
         </div>
         <span>
-          {v.sharing
-            ? v.gameAudio
-              ? '共享画面和应用声音'
-              : '共享中 · 仅画面'
-            : v.ptt
-              ? '按住 F8 说话'
-              : '小队大厅'}
+          {session.current?.name || '选择语音频道加入'}
+          {v.listenOnly
+            ? ' · 仅收听'
+            : v.camera
+              ? ' · 摄像头'
+              : v.sharing
+                ? ' · 正在共享'
+                : v.ptt
+                  ? ' · ' + keyName(session.keys.bindings.talk)
+                  : ''}
         </span>
         <button className="icon" aria-label="快捷键" title="快捷键" onClick={() => settings('keys')}>
           <Keyboard />
         </button>
       </div>
       <div className="me">
-        <Avatar index={profile.members.indexOf(profile.user)} online={connected} />
+        <Avatar index={profile.members.indexOf(profile.user)} online={session.online} />
         <div>
           <b>{profile.user}</b>
           <small>{self.isMicrophoneEnabled ? '麦克风已开启' : '麦克风已静音'}</small>
@@ -304,7 +391,7 @@ export function MemberPanel({
   close: () => void
 }) {
   const { voice: v, profile } = session
-  const online = v.room.remoteParticipants.has(id)
+  const online = session.bus.remoteParticipants.has(id)
   return (
     <Modal title="小队成员" close={close}>
       <div className="userLabel">
@@ -312,7 +399,7 @@ export function MemberPanel({
         <b>{id}</b>
         <small>{online ? '在线' : '离线'}</small>
       </div>
-      {online &&
+      {v.room.remoteParticipants.has(id) &&
         [false, true].map((game) => (
           <label className="volume" key={String(game)}>
             <div className="line">

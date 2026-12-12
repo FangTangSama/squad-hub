@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Keyboard, LockKeyhole, Play, Trash2, Volume2, X } from 'lucide-react'
 import { chimes, groups, type Effects, type Group } from './cues'
 import { desktop } from './room'
+import { actions, labels, defaults, keyName, type Action, type Hotkeys } from './keys'
 import type { Session } from './account'
 
 export function Modal({
@@ -59,6 +60,7 @@ export function Switch({
 }) {
   return (
     <button
+      type="button"
       className="switch"
       role="switch"
       aria-label={label}
@@ -70,24 +72,120 @@ export function Switch({
     </button>
   )
 }
+function Shortcuts({ keys }: { keys: Hotkeys }) {
+  const [recording, record] = useState<Action>()
+  const [error, fail] = useState('')
+  const [busy, lock] = useState(false)
+  useEffect(
+    () => () => {
+      keys.capture = undefined
+    },
+    [keys],
+  )
+  async function save(bindings: typeof defaults, ptt = keys.ptt) {
+    record(undefined)
+    keys.capture = undefined
+    fail('')
+    lock(true)
+    try {
+      await keys.save(bindings, ptt)
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e))
+    } finally {
+      lock(false)
+    }
+  }
+  function capture(a: Action) {
+    if (a === recording) {
+      keys.capture = undefined
+      record(undefined)
+      return
+    }
+    fail('')
+    record(a)
+    keys.capture = (key) => {
+      keys.capture = undefined
+      record(undefined)
+      if (key) void save({ ...keys.bindings, [a]: key })
+    }
+  }
+  return (
+    <div className="settingsPage shortSettings">
+      <div className="line">
+        <strong>按住说话模式</strong>
+        <Switch
+          label="按住说话模式"
+          active={keys.ptt}
+          disabled={busy || !keys.bindings.talk}
+          change={() => void save(keys.bindings, !keys.ptt)}
+        />
+      </div>
+      <p>
+        {desktop ? '桌面版支持全局热键。' : '网页版只在当前页面响应。'}点击键位后按下组合键，Esc 取消。可用
+        F1 至 F24，或 Ctrl、Alt 加字母或数字。
+      </p>
+      {actions.map((a) => (
+        <div className="line keyRow" key={a}>
+          <span>
+            {labels[a]}
+            {keys.ptt && a.startsWith('mic') && <small>已暂停</small>}
+            {keys.unavailable(a) && <small className="dangerText">未注册</small>}
+          </span>
+          <button
+            className="binding"
+            aria-label={'设置' + labels[a]}
+            disabled={busy}
+            aria-pressed={recording === a}
+            onClick={() => capture(a)}
+          >
+            {recording === a ? '请按键…' : keyName(keys.bindings[a]) || '未绑定'}
+          </button>
+          <button
+            className="icon"
+            aria-label={'清除' + labels[a]}
+            disabled={busy || !keys.bindings[a] || (a === 'talk' && keys.ptt)}
+            onClick={() => void save({ ...keys.bindings, [a]: '' })}
+          >
+            <X />
+          </button>
+        </div>
+      ))}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <p>
+        {keys.ptt
+          ? '按住 ' + keyName(keys.bindings.talk) + ' 开麦，松开静音。其他开关麦键暂时停用。'
+          : '开关耳机不会改变麦克风状态。'}
+      </p>
+      <button className="resetKeys" disabled={busy} onClick={() => void save({ ...defaults }, false)}>
+        恢复默认快捷键
+      </button>
+    </div>
+  )
+}
+
 export function Settings({
   session,
+  leave,
   forget,
   change,
   initial,
   close,
 }: {
   session: Session
+  leave: () => void
   forget: () => Promise<void>
   change: (s: Partial<Effects>) => void
   initial: 'audio' | 'keys' | 'device'
   close: () => void
 }) {
-  const { voice: v, api, profile, remembered } = session
+  const { api, profile, remembered } = session
   const [page, setPage] = useState(initial)
   const [confirm, setConfirm] = useState(false)
   const prefs = chimes.prefs
-  const ctrl = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
   return (
     <Modal title="用户设置" close={close}>
       <div className="choices navTabs">
@@ -147,9 +245,7 @@ export function Settings({
                   change({ [group]: !prefs[group] })
                   if (!prefs[group])
                     chimes.play(
-                      ({ room: 'join', controls: 'on', stream: 'share', files: 'saved' } as const)[
-                        group
-                      ],
+                      ({ room: 'join', controls: 'on', stream: 'share', files: 'saved' } as const)[group],
                       true,
                     )
                 }}
@@ -159,31 +255,7 @@ export function Settings({
           <p>仅影响本机提示音，不改变队友人声和直播音量。</p>
         </div>
       )}
-      {page === 'keys' && (
-        <div className="settingsPage" key="keys">
-          <div className="line">
-            <strong>按住 F8 说话</strong>
-            <Switch
-              label="按住 F8 说话"
-              active={v.ptt}
-              disabled={!desktop}
-              change={() => void v.togglePTT()}
-            />
-          </div>
-          <p>
-            {desktop
-              ? '启用后只在按住 F8 时开麦，松开自动静音。'
-              : '全局快捷键仅桌面版可用。网页版可以用通话栏控制语音。'}
-          </p>
-          <div className="line setting">
-            麦克风开关 <kbd>{ctrl} + Shift + M</kbd>
-          </div>
-          <div className="line setting">
-            耳机静音 <kbd>{ctrl} + Shift + D</kbd>
-          </div>
-          <p>耳机静音不会关闭你的麦克风。</p>
-        </div>
-      )}
+      {page === 'keys' && <Shortcuts keys={session.keys} />}
       {page === 'device' && (
         <div className="settingsPage" key="device">
           <div className="line">
@@ -200,6 +272,9 @@ export function Settings({
             <small>{new URL(api.base).host}</small>
             <p>{remembered ? '已记住此设备，下次自动加入并保持静音。' : '本次登录未保存。'}</p>
           </div>
+          <button className="full" onClick={leave}>
+            退出小队
+          </button>
           {remembered && (
             <>
               {confirm && <p>将离开语音并移除本机保存的密钥，下次需要重新输入。</p>}

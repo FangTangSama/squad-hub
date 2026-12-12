@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { ArrowRight, Eye, EyeOff, KeyRound, Link2, LoaderCircle, MicOff, X, Check } from 'lucide-react'
-import { Voice, desktop } from './room'
-import { API, message, type Profile, RequestError } from './files'
+import { desktop } from './room'
+import { Session } from './session'
+export type { Session } from './session'
+import { API, message, RequestError } from './files'
 import { saveLogin, getLogin, forgetLogin, preference, type Login } from './device'
 import { chimes } from './cues'
 import { World } from './art'
 import mark from '../mark.svg'
 
-export type Session = { voice: Voice; api: API; profile: Profile; remembered: boolean }
 export type HubProps = {
   session: Session
   leave: () => void
@@ -185,13 +186,13 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
   async function enter(url: string, key: string, remember: boolean, restoring = false) {
     setBusy(true)
     setError('')
-    let voice: Voice | undefined
+    let current: Session | undefined
     try {
       const api = new API(url, key)
       const profile = await api.join()
-      voice = new Voice(() => tick((n) => n + 1), notice)
-      await voice.connect(api.base.replace(/^http/, 'ws'), profile.token)
-      if (voice.closed) throw Error('连接已关闭')
+      current = new Session(api, profile, () => tick((n) => n + 1), notice)
+      await current.start()
+      if (current.closed) throw Error('连接已关闭')
       let remembered = remember
       if (remember && !restoring) {
         const login = { server: api.base, user: profile.user, key }
@@ -210,9 +211,10 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
           notice('未保存这次的密钥，旧登录信息可能仍在本机')
         }
       }
-      setSession({ api, voice, profile, remembered })
+      current.remembered = remembered
+      setSession(current)
     } catch (e) {
-      await voice?.leave().catch(() => {})
+      await current?.dispose()
       if (e instanceof RequestError && e.status === 401) {
         if (restoring || (saved?.server === url && saved.key === key)) {
           await clear().catch(() => setSaved(undefined))
@@ -246,7 +248,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
       })
   }, [])
   function leave() {
-    if (session && !session.voice.closed) void session.voice.leave().catch(() => {})
+    void session?.dispose()
     setSession(undefined)
     setError('')
   }
@@ -260,9 +262,9 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
     }
   }
   useEffect(() => {
-    if (session?.voice.closed) {
+    if (session?.closed) {
       setSession(undefined)
-      setError('语音频道已断开，请重新连接。')
+      setError('小队连接已断开，请重新加入。')
     }
   })
 

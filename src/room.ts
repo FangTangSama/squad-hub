@@ -7,7 +7,7 @@ import {
   type RemoteTrackPublication,
 } from 'livekit-client'
 import { isTauri } from '@tauri-apps/api/core'
-import { register, unregister } from '@tauri-apps/plugin-global-shortcut'
+import { Soundboard } from './board'
 import { gameTrack } from './audio'
 import { chimes } from './cues'
 
@@ -17,26 +17,31 @@ export const presets = [
   { width: 1280, height: 720, fps: 30, mbps: 4 },
 ]
 export const desktop = isTauri()
-const { Microphone, ScreenShare, ScreenShareAudio } = Track.Source
+const { Microphone, ScreenShare, ScreenShareAudio, Camera } = Track.Source
+export function streamOf(p: { getTrackPublication(source: Track.Source): unknown }) {
+  return !!(p.getTrackPublication(ScreenShare) || p.getTrackPublication(Camera))
+}
 export class Voice {
   room = new Room({ adaptiveStream: false, dynacast: false, stopLocalTrackOnUnpublish: true })
   watching = ''
   deaf = false
   ptt = false
+  listenOnly = false
   private wanted = false
   private micQueue = Promise.resolve()
   private capturing = false
   private nativeStop?: () => void
   private playback = new Map<string, HTMLMediaElement>()
-  private levels = new Map<string, number>()
-  private keys: string[] = []
+  board: Soundboard
   private joined = false
   closed = false
   constructor(
     public refresh: () => void,
     public warn: (text: string) => void,
+    private levels: Map<string, number>,
   ) {
     const r = this.room
+    this.board = new Soundboard(r, warn)
     r.on(RoomEvent.ParticipantConnected, () => {
       if (this.joined && !this.closed) chimes.play('enter')
       refresh()
@@ -50,11 +55,15 @@ export class Voice {
       .on(RoomEvent.TrackMuted, refresh)
       .on(RoomEvent.TrackUnmuted, refresh)
       .on(RoomEvent.LocalTrackPublished, (pub) => {
-        if (pub.source === ScreenShare && !this.closed) chimes.play('share')
+        if (this.closed) {
+          pub.track?.stop()
+          return
+        }
+        if ((pub.source === ScreenShare || pub.source === Camera) && !this.closed) chimes.play('share')
         refresh()
       })
       .on(RoomEvent.LocalTrackUnpublished, (pub) => {
-        if (pub.source === ScreenShare && !this.closed) chimes.play('stop')
+        if ((pub.source === ScreenShare || pub.source === Camera) && !this.closed) chimes.play('stop')
         refresh()
       })
       .on(RoomEvent.TrackPublished, (pub, p) => {
@@ -63,7 +72,8 @@ export class Voice {
       })
       .on(RoomEvent.TrackUnpublished, (pub, p) => {
         this.detach(pub.trackSid)
-        if (pub.source === ScreenShare && p.identity === this.watching) this.select('')
+        if ((pub.source === ScreenShare || pub.source === Camera) && p.identity === this.watching)
+          this.select('')
         refresh()
       })
       .on(RoomEvent.TrackSubscribed, (track, pub, p) => {
@@ -104,31 +114,9 @@ export class Voice {
     this.select('')
     // Autoplay may stay pending until a user gesture on a remembered login.
     void this.room.startAudio().catch(() => {})
-    if (desktop) {
-      await this.key('CommandOrControl+Shift+M', (down) => {
-        if (down && !this.ptt) this.mic(!this.wanted)
-      })
-      await this.key('CommandOrControl+Shift+D', (down) => {
-        if (down) this.deafen()
-      })
-    }
     this.joined = true
     if (!this.closed) chimes.play('join')
     this.refresh()
-  }
-  private async key(name: string, handle: (down: boolean) => void) {
-    try {
-      await register(name, (e) => handle(e.state === 'Pressed'))
-      if (this.closed) {
-        await unregister(name)
-        return false
-      }
-      this.keys.push(name)
-      return true
-    } catch {
-      this.warn('快捷键 ' + name + ' 已被占用或无法注册')
-      return false
-    }
   }
   private detach(id: string) {
     const el = this.playback.get(id)
@@ -142,7 +130,8 @@ export class Voice {
   private sync(pub: RemoteTrackPublication, p: RemoteParticipant) {
     const need =
       pub.source === Microphone ||
-      (p.identity === this.watching && (pub.source === ScreenShare || pub.source === ScreenShareAudio))
+      (p.identity === this.watching &&
+        (pub.source === ScreenShare || pub.source === Camera || pub.source === ScreenShareAudio))
     pub.setSubscribed(need)
   }
   select(id: string, audible = true) {
@@ -174,11 +163,16 @@ export class Voice {
   deafen() {
     this.deaf = !this.deaf
     this.mix()
+    this.board.output(this.deaf)
     chimes.deaf = this.deaf
     chimes.play(this.deaf ? 'deafen' : 'listen')
     this.refresh()
   }
+  toggleMic() {
+    if (!this.ptt) this.mic(!this.wanted)
+  }
   mic(on: boolean) {
+    if (this.closed || this.listenOnly) return
     this.wanted = on
     const quiet = this.ptt
     this.micQueue = this.micQueue
@@ -199,31 +193,58 @@ export class Voice {
         this.warn('无法使用麦克风，请检查系统权限')
       })
   }
-  async togglePTT() {
-    this.mic(false)
-    if (this.ptt) {
-      this.ptt = false
-      await unregister('F8').catch(() => {})
-      this.keys = this.keys.filter((k) => k !== 'F8')
-    } else {
-      this.ptt = await this.key('F8', (down) => {
-        if (this.ptt) this.mic(down)
-      })
-    }
-    this.refresh()
+  get camera() {
+    return !!this.room.localParticipant.getTrackPublication(Camera)
   }
   get sharing() {
-    return !!this.room.localParticipant.getTrackPublication(ScreenShare)
+    return streamOf(this.room.localParticipant)
+  }
+  async shareCamera() {
+    if (this.capturing || this.sharing || this.closed || this.listenOnly) return
+    this.capturing = true
+    let track: MediaStreamTrack | undefined
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          width: { ideal: 1280, max: 1280 },
+          height: { ideal: 720, max: 720 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+      })
+      track = stream.getVideoTracks()[0]
+      if (!track || this.closed) throw Error('已离开语音或摄像头不可用')
+      track.onended = () => void this.stopShare()
+      await this.room.localParticipant.publishTrack(track, {
+        source: Camera,
+        simulcast: false,
+        videoCodec: 'h264',
+        backupCodec: false,
+        videoEncoding: { maxBitrate: 2500000, maxFramerate: 30 },
+      })
+      if (this.closed || track.readyState !== 'live') await this.stopShare()
+      this.refresh()
+    } catch (e) {
+      track?.stop()
+      await this.stopShare()
+      if (!this.closed) throw Error('无法打开摄像头，请检查设备和系统权限')
+    } finally {
+      this.capturing = false
+    }
   }
   get gameAudio() {
     return !!this.room.localParticipant.getTrackPublication(ScreenShareAudio)
   }
   get video() {
     const p = this.room.remoteParticipants.get(this.watching)
-    return (this.watching ? p : this.room.localParticipant)?.getTrackPublication(ScreenShare)?.videoTrack
+    const source = this.watching ? p : this.room.localParticipant
+    return (
+      source?.getTrackPublication(ScreenShare)?.videoTrack ??
+      source?.getTrackPublication(Camera)?.videoTrack
+    )
   }
   async share(index: number, withSound: boolean, mbps: number, pid = 0) {
-    if (this.capturing || this.sharing) return
+    if (this.capturing || this.sharing || this.closed || this.listenOnly) return
     if (!navigator.mediaDevices?.getDisplayMedia)
       throw Error('当前 WebView 不提供屏幕采集，请使用桌面 Chrome 或 Edge 打开小队地址')
     this.capturing = true
@@ -298,7 +319,7 @@ export class Voice {
     this.nativeStop = undefined
     const p = this.room.localParticipant
     await Promise.allSettled(
-      [ScreenShareAudio, ScreenShare].map(async (source) => {
+      [ScreenShareAudio, ScreenShare, Camera].map(async (source) => {
         const t = p.getTrackPublication(source)?.track
         if (t) {
           t.stop()
@@ -313,11 +334,13 @@ export class Voice {
     if (this.joined) chimes.play('leave')
     chimes.deaf = false
     this.joined = false
+    this.board.dispose()
     this.nativeStop?.()
     this.nativeStop = undefined
     this.closed = true
+    this.room.localParticipant.getTrackPublication(Microphone)?.track?.stop()
     this.playback.forEach((_, id) => this.detach(id))
-    this.keys.splice(0).forEach((k) => void unregister(k).catch(() => {}))
+    this.watching = ''
   }
   async leave() {
     this.cleanup()

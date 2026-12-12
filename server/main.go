@@ -33,12 +33,14 @@ var b64 = base64.RawURLEncoding
 
 type config struct {
 	Key, Secret, Storage, Volume string
+	Owner                        string
 	Members                      map[string]string
 }
 type hub struct {
 	config
-	db    *sql.DB
-	locks [64]sync.Mutex
+	db       *sql.DB
+	locks    [64]sync.Mutex
+	channels channelState
 }
 
 func random(n int) string {
@@ -70,11 +72,14 @@ func initHub(dir, storage, members, ip string) error {
 	if e != nil {
 		return e
 	}
-	c := config{random(15), random(42), root, random(24), map[string]string{}}
+	c := config{Key: random(15), Secret: random(42), Storage: root, Volume: random(24), Members: map[string]string{}}
 	for _, name := range strings.Split(members, ",") {
 		name = strings.TrimSpace(name)
 		if name == "" || len(name) > 64 || c.Members[name] != "" || strings.ContainsAny(name, "\n\r\t") {
 			return errors.New("set distinct comma-separated names")
+		}
+		if len(c.Members) == 0 {
+			c.Owner = name
 		}
 		c.Members[name] = random(32)
 	}
@@ -125,6 +130,9 @@ func loadHub(dir string) (*hub, error) {
 	}
 	h.db.SetMaxOpenConns(1)
 	_, e = h.db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, sender TEXT, recipient TEXT, name TEXT, bytes INTEGER, sha TEXT, ready INTEGER DEFAULT 0, created INTEGER)")
+	if e == nil {
+		e = h.initChannels()
+	}
 	if e != nil {
 		h.db.Close()
 		return nil, e
@@ -139,9 +147,22 @@ func respond(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
 }
-func (h *hub) token(user string) string {
+
+type roomRole int
+
+const (
+	speaker roomRole = iota
+	audience
+	signalling
+)
+
+func (h *hub) token(user, room string, role roomRole) string {
 	now := time.Now().Unix()
-	body, _ := json.Marshal(map[string]any{"iss": h.Key, "sub": user, "name": user, "nbf": now - 10, "exp": now + 600, "video": map[string]any{"room": "squad", "roomJoin": true, "canPublish": true, "canSubscribe": true, "canPublishData": true, "canPublishSources": []string{"microphone", "screen_share", "screen_share_audio"}}})
+	grant := map[string]any{"room": room, "roomJoin": true, "canPublish": role == speaker, "canSubscribe": role != signalling, "canPublishData": role != audience, "canUpdateOwnMetadata": role == signalling}
+	if role == speaker {
+		grant["canPublishSources"] = []string{"microphone", "screen_share", "screen_share_audio", "camera"}
+	}
+	body, _ := json.Marshal(map[string]any{"iss": h.Key, "sub": user, "name": user, "nbf": now - 10, "exp": now + 600, "video": grant})
 	unsigned := b64.EncodeToString([]byte("{\"alg\":\"HS256\",\"typ\":\"JWT\"}")) + "." + b64.EncodeToString(body)
 	return unsigned + "." + mac(h.Secret, unsigned)
 }
@@ -171,8 +192,10 @@ func (h *hub) routes() http.Handler {
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		respond(w, map[string]any{"user": user, "members": names, "token": h.token(user), "storage": h.available()})
+		respond(w, map[string]any{"user": user, "members": names, "token": h.token(user, "squad", speaker),
+			"busToken": h.token(user, "squad-files", signalling), "owner": user == h.Owner, "storage": h.available()})
 	}))
+	h.channelRoutes(m)
 	m.HandleFunc("GET /api/files", h.auth(h.list))
 	m.HandleFunc("POST /api/files", h.auth(h.create))
 	m.HandleFunc("HEAD /api/files/{id}", h.auth(h.transfer))
@@ -196,7 +219,7 @@ func (h *hub) routes() http.Handler {
 			if slices.Contains([]string{"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:5173"}, o) {
 				w.Header().Set("Access-Control-Allow-Origin", o)
 				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PATCH, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Tus-Resumable, Upload-Length, Upload-Metadata, Upload-Offset, Range")
 				w.Header().Set("Access-Control-Expose-Headers", "Location, Upload-Offset, Upload-Length, Tus-Resumable, Content-Range")
 			}
