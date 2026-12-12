@@ -203,6 +203,7 @@ func (h *hub) routes() http.Handler {
 	}))
 	h.channelRoutes(m)
 	h.updateRoutes(m)
+	m.HandleFunc("GET /api/connections", h.auth(connectionPaths(tailStatus, time.Now)))
 	m.HandleFunc("GET /api/files", h.auth(h.list))
 	m.HandleFunc("POST /api/files", h.auth(h.create))
 	m.HandleFunc("HEAD /api/files/{id}", h.auth(h.transfer))
