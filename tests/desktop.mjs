@@ -16,7 +16,7 @@ const data = join(dir, 'profile')
 const args = ['-data', dir]
 const start = (bin, params, env = process.env) =>
   spawn(bin, params, { env, windowsHide: true, stdio: 'ignore' })
-execFileSync(hub, [...args, '-init', 'Orion,Luna'], { windowsHide: true, stdio: 'ignore' })
+execFileSync(hub, [...args, '-init', 'Orion,Luna,Sol'], { windowsHide: true, stdio: 'ignore' })
 const members = JSON.parse(readFileSync(join(dir, 'hub.json'))).Members
 const servers = [
   start(lk, ['--config', join(dir, 'livekit.yaml')]),
@@ -114,6 +114,7 @@ try {
     return val?.type === 'windows' && val.bytes.length > 0
   })
   assert.ok(sealed, 'Windows DPAPI record absent')
+  if(process.env.SQUAD_ECHO==='1')await (await import('./echo.mjs')).echo(p,url,members)
   await button(p, '新建文字频道').click()
   await p.locator('dialog input[type=text],dialog input:not([type])').fill('桌面联调')
   await p.getByRole('switch', { name: '私密频道' }).click()

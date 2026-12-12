@@ -83,7 +83,7 @@ test(
           const stream = canvas.captureStream(20)
           const video = stream.getVideoTracks()[0],
             settings = video.getSettings.bind(video)
-          video.getSettings = () => ({ ...settings(), displaySurface: 'window' })
+          video.getSettings = () => ({ ...settings(), displaySurface: 'browser' })
           video.onmute = () => clearInterval(timer)
           const audio = new AudioContext(),
             source = audio.createOscillator(),
@@ -202,6 +202,36 @@ test(
       await c.mouse.move(2, 2)
       await delay(500)
       await c.screenshot({ path: '.tools/trio.png' })
+      for(const [surface,support,active] of [['window',false,false],['monitor',true,false],['window',true,true]]){
+        await a.evaluate(([surface,support,active])=>{
+          const md=navigator.mediaDevices
+          window.originalDisplay??=md.getDisplayMedia
+          window.originalConstraints??=md.getSupportedConstraints.bind(md)
+          md.getSupportedConstraints=()=>({...window.originalConstraints(),restrictOwnAudio:support})
+          md.getDisplayMedia=async opts=>{
+            window.requested=opts.audio?.restrictOwnAudio
+            const stream=await window.originalDisplay()
+            const audio=window.displayAudio=stream.getAudioTracks()[0]
+            audio.getSettings=()=>({restrictOwnAudio:active})
+            stream.getVideoTracks()[0].getSettings=()=>({displaySurface:surface})
+            return stream
+          }
+        },[surface,support,active])
+        await a.locator('footer').getByText('共享画面').click()
+        await a.getByText('选择窗口').click()
+        await a.locator('footer').getByText('停止共享').waitFor()
+        assert.equal(await a.evaluate(()=>window.requested),support?true:undefined)
+        if(!active){
+          await a.getByText(/当前浏览器无法排除语音/).waitFor()
+          assert.equal(await a.evaluate(()=>window.displayAudio.readyState),'ended')
+        }else await a.locator('.connection').getByText(/正在共享/).waitFor()
+        await a.locator('footer').getByText('停止共享').click()
+        await a.locator('footer').getByText('共享画面').waitFor()
+      }
+      await a.evaluate(()=>{
+        navigator.mediaDevices.getDisplayMedia=window.originalDisplay
+        navigator.mediaDevices.getSupportedConstraints=window.originalConstraints
+      })
       for (const p of [a, b]) {
         await p.locator('footer').getByText('共享画面').click()
         await p.getByText('选择窗口').click()
