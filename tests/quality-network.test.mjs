@@ -10,7 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 test(
   'Chrome screen tiers survive UDP congestion and recover with hysteresis',
-  { timeout: 165000, skip: process.env.SQUAD_QUALITY !== '1' },
+  { timeout: 190000, skip: process.env.SQUAD_QUALITY !== '1' },
   async (t) => {
     const ip = '127.0.0.1'
     const socket = createSocket('udp4')
@@ -176,20 +176,28 @@ test(
       }
     })
     const rows = []
-    for (let i = 0; i < 135; i++) {
-      limited = i >= 5 && i < 25
+    // At 190 kbps a lost keyframe can leave the receiver showing its last
+    // decoded frame. Keep the link constrained until it really decodes 360p.
+    let restored
+    for (let i = 0; i < 160; i++) {
+      limited = i >= 5 && restored == null
       await sleep(1000)
       const row = await page.evaluate(() => window.measure())
       console.log(i, JSON.stringify(row))
       rows.push(row)
-      if (i >= 55 && row.tier === 720 && row.recv === 720) break
+      if (limited && i >= 24 && row.warning && row.recv === 360) restored = i + 1
+      if (i === 49) assert.ok(restored, 'no 360p frame received over the constrained link')
+      if (restored && i >= restored + 30 && row.tier === 720 && row.recv === 720) break
     }
     const { sizes, state } = await page.evaluate(() => window.finish())
     console.log('decoded sizes', JSON.stringify(sizes))
     assert.equal(state, 'ended')
     assert.ok(rows.every((r) => !r.failed))
-    assert.ok(rows.slice(5, 25).some((r) => r.rtt >= 150 && r.avail < 300))
-    assert.ok(rows.slice(5, 25).some((r) => r.warning && r.recv === 360))
+    const weak = rows.slice(5, restored)
+    assert.ok(weak.some((r) => r.rtt >= 150 && r.avail < 300))
+    assert.ok(weak.some((r) => r.send === 540))
+    assert.ok(weak.some((r) => r.warning && r.why === 'bandwidth' && r.send === 360 && r.recv === 360))
+    assert.ok(rows.every((r) => !r.send || [720, 540, 360].includes(r.send)))
     for (const [width, height] of sizes) {
       assert.ok([720, 540, 360].includes(height))
       assert.equal(width, Math.round((1299 * height) / 891 / 2) * 2)
@@ -199,7 +207,7 @@ test(
       changes.map((i) => rows[i].tier),
       [720, 540, 360, 540, 720],
     )
-    assert.ok(changes[2] - changes[1] >= 2 && changes[3] - 25 >= 14 && changes[4] - changes[3] >= 14)
+    assert.ok(changes[2] - changes[1] >= 2 && changes[3] - restored >= 14 && changes[4] - changes[3] >= 14)
     assert.equal(rows.at(-1).recv, 720)
   },
 )
