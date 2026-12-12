@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>SquadProbe</title>
+<button>检测共享音轨</button><pre></pre>
+<script>
+const report = document.querySelector('pre')
+const supported = navigator.mediaDevices.getSupportedConstraints().restrictOwnAudio === true
+report.textContent=JSON.stringify({supported})
+document.querySelector('button').onclick=async()=>{
+  try {
+    const s=await navigator.mediaDevices.getDisplayMedia({
+      video:true,audio:supported?{restrictOwnAudio:true}:true,
+      systemAudio:'include',windowAudio:'window',selfBrowserSurface:'exclude'
+    })
+    try{
+      report.textContent=JSON.stringify({supported,surface:s.getVideoTracks()[0].getSettings().displaySurface,
+        audio:s.getAudioTracks().map(t=>t.getSettings().restrictOwnAudio??'unset')})
+    }finally{s.getTracks().forEach(t=>t.stop())}
+  } catch(e){report.textContent=JSON.stringify({supported,error:e.name})}
+}
+</script>
