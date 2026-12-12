@@ -141,6 +141,7 @@ try {
   await button(p, '新建文字频道').click()
   await p.locator('dialog input[type=text],dialog input:not([type])').fill('桌面联调')
   await p.getByRole('switch', { name: '私密频道' }).click()
+  await p.locator('.memberRole').getByText('Luna').click()
   await button(p, '创建频道').click()
   await button(p, '打开文字频道 桌面联调').click()
   await p.getByRole('textbox', { name: '输入消息' }).fill('重启后保留这条测试消息')

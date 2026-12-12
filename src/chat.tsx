@@ -61,6 +61,14 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   const [retry, refresh] = useState(0)
   const [bottom, setBottom] = useState(true)
   const area = useRef<HTMLTextAreaElement>(null)
+  const insertion = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const position = insertion.current
+    if (position === null) return
+    insertion.current = null
+    area.current?.focus()
+    area.current?.setSelectionRange(position, position)
+  })
   const [caret, setCaret] = useState(-1)
   const [choice, select] = useState(0)
   const query = !busy && caret >= 0 ? mentionQuery(text, caret, c.mentionable ?? []) : undefined
@@ -148,12 +156,9 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   function insertMention(name: string) {
     if (!query) return
     const head = text.slice(0, query.start) + '@' + name + ' '
+    insertion.current = head.length
     change(head + text.slice(caret))
     setCaret(-1)
-    requestAnimationFrame(() => {
-      area.current?.focus()
-      area.current?.setSelectionRange(head.length, head.length)
-    })
   }
   function attach(next?: File) {
     if (busy || editing) return
@@ -547,12 +552,18 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
               change(e.currentTarget.value)
               trackCaret(e.currentTarget)
             }}
-            onSelect={(e) => trackCaret(e.currentTarget)}
+            onClick={(e) => trackCaret(e.currentTarget)}
+            onKeyUp={(e) => {
+              if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key))
+                trackCaret(e.currentTarget)
+            }}
             onBlur={() => setCaret(-1)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (e.currentTarget.selectionStart !== e.currentTarget.selectionEnd) setCaret(-1)
               if (
                 query &&
+                e.currentTarget.selectionStart === e.currentTarget.selectionEnd &&
                 !e.shiftKey &&
                 ['ArrowDown', 'ArrowUp', 'Tab', 'Enter', 'Escape'].includes(e.key)
               ) {
