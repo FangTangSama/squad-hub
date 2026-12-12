@@ -84,6 +84,7 @@ func (h *hub) maintenance(w http.ResponseWriter, r *http.Request, user string) {
 	}
 	info := map[string]any{"boot": h.boot, "current": serverVersion, "pending": v, "now": time.Now().UnixMilli()}
 	if end := deadline(dir); v != "" && !end.IsZero() {
+		info["applying"] = filepath.Base(dir) == "pending"
 		info["deadline"] = end.UnixMilli()
 		if !h.updates.drain.IsZero() {
 			info["installAt"] = h.updates.drain.UnixMilli()

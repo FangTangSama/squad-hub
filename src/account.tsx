@@ -3,7 +3,7 @@ import { ArrowRight, Eye, EyeOff, KeyRound, Link2, LoaderCircle, MicOff, X, Chec
 import { desktop } from './room'
 import { Session } from './session'
 export type { Session } from './session'
-import { API, message, RequestError } from './files'
+import { API, message, pause, RequestError } from './files'
 import { saveLogin, getLogin, forgetLogin, preference, type Login } from './device'
 import { chimes } from './cues'
 import { World } from './art'
@@ -169,6 +169,7 @@ function SignIn({
 
 export function Account({ children }: { children: (props: HubProps) => ReactNode }) {
   const [session, setSession] = useState<Session>()
+  const [resuming, setResuming] = useState<AbortController>()
   const updates = useWindowsUpdate(session)
   const [saved, setSaved] = useState<Login>()
   const [busy, setBusy] = useState(true),
@@ -219,6 +220,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
         }
       }
       current.remembered = remembered
+      current.onRestart = resume
       setSession(current)
     } catch (e) {
       await current?.dispose()
@@ -235,6 +237,57 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
         )
     } finally {
       setBusy(false)
+    }
+  }
+  async function resume(previous: Session) {
+    const room = previous.previousRoom
+    const planned = !!previous.countdown
+    const ctrl = new AbortController()
+    setResuming(ctrl)
+    setSession(undefined)
+    setBusy(true)
+    setError('')
+    await previous.dispose()
+    // A fresh process ID also detects a rollback to the same version. Never
+    // reconnect just because another device took this member's session.
+    const end = Date.now() + 90000
+    const api = previous.api
+    let next: Session | undefined
+    try {
+      while (Date.now() < end && !ctrl.signal.aborted) {
+        try {
+          const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(4000)])
+          const status = await api.maintenance(signal)
+          if (status.boot !== previous.profile.boot && !status.applying) {
+            const profile = await api.join()
+            ctrl.signal.throwIfAborted()
+            if (profile.user !== previous.profile.user) throw Error('成员已变更，请重新加入')
+            if (!(await updates.allowed(profile.minClient))) return
+            next = new Session(api, profile, () => tick((n) => n + 1), notice)
+            next.remembered = previous.remembered
+            next.drafts = previous.drafts
+            await next.start(room)
+            ctrl.signal.throwIfAborted()
+            if (next.closed) throw Error('小队连接已断开')
+            next.onRestart = resume
+            setSession(next)
+            notice(next.voiceId ? '已重连，麦克风已关闭' : '已重新连接小队')
+            return
+          }
+          if (!planned && !status.applying && !status.installAt && status.boot === previous.profile.boot)
+            break
+        } catch (e) {
+          if (next || ctrl.signal.aborted || (e instanceof RequestError && e.status === 401)) throw e
+        }
+        await pause(1300)
+      }
+      if (!ctrl.signal.aborted) setError('小队连接已断开，请重新加入。')
+    } catch {
+      await next?.dispose()
+      if (!ctrl.signal.aborted) setError('未能恢复小队连接，请重新加入。')
+    } finally {
+      setBusy(false)
+      setResuming(undefined)
     }
   }
   useEffect(() => {
@@ -278,7 +331,17 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
   return (
     <UpdateContext.Provider value={updates}>
       <div style={{ display: 'contents' }} inert={updates.installing}>
-        {session ? (
+        {resuming ? (
+          <main className="login">
+            <World />
+            <div className="auth loading">
+              <LoaderCircle className="spin" />
+              <h2>正在重新连接小队…</h2>
+              <p>恢复语音时会保持关麦，直播不会自动重开。</p>
+              <button onClick={() => resuming.abort()}>取消重连</button>
+            </div>
+          </main>
+        ) : session ? (
           children({ session, leave, forget, notice })
         ) : (
           <SignIn {...{ saved, busy, error, enter, forget }} />

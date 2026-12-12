@@ -1,4 +1,4 @@
-import { Room, RoomEvent, ConnectionState, ConnectionQuality } from 'livekit-client'
+import { Room, RoomEvent, ConnectionState, ConnectionQuality, DisconnectReason } from 'livekit-client'
 import { chimes } from './cues'
 import { preference } from './device'
 import { API, type Profile, message, RequestError } from './files'
@@ -40,6 +40,10 @@ export class Session {
   private stop = new AbortController()
   private updateTimer?: number
   private pathsTimer?: number
+  private maintenanceTimer?: number
+  countdown?: { version: string; at: number; forced: boolean }
+  onRestart?: (session: Session) => void
+  private lostRoom?: { id: string; at: number }
   private paths = new Map<string, string>()
   private pathsUntil = 0
   private transfer = ''
@@ -72,8 +76,17 @@ export class Session {
       .on(RoomEvent.ConnectionStateChanged, refresh)
       .on(RoomEvent.ConnectionQualityChanged, refresh)
       .on(RoomEvent.Reconnected, () => this.announce())
-      .on(RoomEvent.Disconnected, () => {
+      .on(RoomEvent.Reconnecting, () => {
+        if (this.countdown && this.countdown.at - Date.now() < 15000) this.restart()
+      })
+      .on(RoomEvent.Disconnected, (reason) => {
         if (!this.closed) {
+          if (
+            reason !== DisconnectReason.DUPLICATE_IDENTITY &&
+            reason !== DisconnectReason.PARTICIPANT_REMOVED &&
+            reason !== DisconnectReason.CLIENT_INITIATED &&
+            this.restart()
+          ) return
           this.notice('小队连接已断开，请重新加入')
           void this.dispose()
         }
@@ -152,6 +165,7 @@ export class Session {
       !this.closed &&
       (this.current?.version !== this.voiceVersion || this.voice.closed)
     ) {
+      if (this.voice.closed) this.lostRoom = { id: this.voiceId, at: Date.now() }
       this.notice(
         this.voice.closed ? '语音连接已断开，可以点击频道重新加入' : '频道设置已变更，已离开原语音房',
       )
@@ -163,17 +177,49 @@ export class Session {
     this.presence = this.current && !this.current.private ? this.current.id : ''
     if (this.online) void this.bus.localParticipant.setAttributes({ voice: this.presence }).catch(() => {})
   }
-  async start() {
+  async start(room = 'lobby') {
     if (!this.profile.busToken) throw Error('请先将小队服务器升级到 0.3.0')
     this.directory(await this.api.json<Directory>(''))
     await this.bus.connect(this.ws, this.profile.busToken, { autoSubscribe: false })
     if (this.closed) throw Error('连接已关闭')
-    await this.move('lobby', this.profile.token)
+    if (room) await this.move(room, room === 'lobby' ? this.profile.token : undefined)
     if (this.closed) throw Error('连接已关闭')
     await this.keys.start()
     this.syncing = false
     void this.poll()
     void this.pollPaths()
+    if (this.profile.boot) void this.pollMaintenance()
+  }
+  get previousRoom() {
+    return this.voiceId || (this.lostRoom && Date.now() - this.lostRoom.at < 45000 ? this.lostRoom.id : '')
+  }
+  private restart() {
+    if (!this.onRestart || !this.profile.boot || this.closed || this.installing) return false
+    const resume = this.onRestart
+    this.onRestart = undefined
+    resume(this)
+    return true
+  }
+  private async pollMaintenance() {
+    if (this.closed) return
+    try {
+      const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)])
+      const info = await this.api.maintenance(signal)
+      if (this.closed) return
+      if ((info.applying || info.boot !== this.profile.boot) && this.restart()) return
+      const at = info.installAt ?? info.deadline
+      const hadCountdown = !!this.countdown
+      this.countdown = info.pending && at && at - info.now <= 300000
+        ? { version: info.pending, at: Date.now() + at - info.now, forced: !info.installAt }
+        : undefined
+      if (this.countdown || hadCountdown) this.refresh()
+    } catch {
+      // Keep the last server-relative deadline while the launcher gates HTTP.
+    }
+    if (!this.closed) {
+      const fast = this.countdown && this.countdown.at - Date.now() < 15000
+      this.maintenanceTimer = window.setTimeout(() => void this.pollMaintenance(), fast ? 1000 : 4000)
+    }
   }
   connection(id: string) {
     const mine = id === this.profile.user
@@ -293,6 +339,7 @@ export class Session {
         )
           throw Error('语音连接已关闭或频道已变更')
         this.voiceId = id
+        this.lostRoom = undefined
         this.voiceVersion = grant.version
         this.announce()
         return true
@@ -315,6 +362,7 @@ export class Session {
     this.endTransfer()
     clearTimeout(this.updateTimer)
     clearTimeout(this.pathsTimer)
+    clearTimeout(this.maintenanceTimer)
     this.stop.abort()
     this.refresh()
     await Promise.allSettled([this.keys.dispose(), this.voice.leave(), this.bus.disconnect()])

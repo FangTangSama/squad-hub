@@ -23,6 +23,15 @@ export type Profile = {
   owner: boolean
   storage: boolean
 }
+export type Maintenance = {
+  boot: string
+  current: string
+  pending: string
+  now: number
+  deadline?: number
+  installAt?: number
+  applying?: boolean
+}
 export type Status = (label: string, n: number, total: number) => void
 const step = 4 * 1024 * 1024
 export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -86,6 +95,9 @@ export class API {
   }
   async join(): Promise<Profile> {
     return (await this.request('/api/join', 'POST', {}, undefined, AbortSignal.timeout(15000))).json()
+  }
+  async maintenance(signal: AbortSignal): Promise<Maintenance> {
+    return (await this.request('/api/maintenance', 'GET', {}, undefined, signal)).json()
   }
   async json<T>(path: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<T> {
     const body =
