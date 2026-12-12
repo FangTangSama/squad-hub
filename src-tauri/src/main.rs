@@ -7,6 +7,8 @@ mod login;
 #[cfg(windows)]
 mod links;
 #[cfg(windows)]
+mod overlay;
+#[cfg(windows)]
 mod updates;
 mod resident;
 
@@ -17,10 +19,14 @@ fn main() {
         .setup(resident::setup);
     #[cfg(windows)]
     let app = app.plugin(tauri_plugin_updater::Builder::new().build())
-        .on_page_load(|_, _| audio::stop_audio())
+        .on_page_load(|view, _| {
+            audio::stop_audio();
+            let _ = view.run_on_main_thread(overlay::clear);
+        })
         .invoke_handler(tauri::generate_handler![
             audio::audio_windows, audio::start_audio, audio::stop_audio,
-            login::seal_login, login::open_login, updates::windows_update, links::open_chat_link
+            login::seal_login, login::open_login, updates::windows_update, links::open_chat_link,
+            overlay::speaker_overlay
         ]);
     app
         .plugin(tauri_plugin_dialog::init())
