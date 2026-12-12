@@ -398,6 +398,37 @@
   color: #c0c8ff;
   background: #6570ff30;
 }
+.serverCountdown {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 12px;
+  padding: 11px 18px;
+  background: #292c51;
+  color: #e5e7ff;
+  border-bottom: 1px solid #525793;
+  font-size: 13px;
+}
+.serverCountdown.urgent {
+  background: #412931;
+  color: #ffdee0;
+  border-color: #83434e;
+}
+.serverCountdown > svg {
+  flex: none;
+}
+.serverCountdown span {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  opacity: .88;
+}
+.serverCountdown time {
+  margin-left: auto;
+  font-size: 19px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
 .clientUpdate {
   flex: none;
   display: grid;

@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
+import { Clock3 } from 'lucide-react'
+import type { Maintenance } from './files'
 import { windows } from './audio'
 import type { Session } from './session'
 
@@ -80,7 +82,42 @@ export function useWindowsUpdate(session?: Session) {
 
 export const UpdateContext = createContext<ReturnType<typeof useWindowsUpdate> | null>(null)
 
-type ReleaseState = { current: string; pending: string; result: string }
+type ReleaseState = Maintenance & {
+  result: string
+  activity?: { online: number; voice: number; live: number; transfers: number; unknown?: boolean }
+}
+
+export function ServerCountdown({ session }: { session: Session }) {
+  const [now, setNow] = useState(Date.now)
+  const plan = session.countdown
+  const active = !!plan
+  useEffect(() => {
+    if (!active) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(timer)
+  }, [active])
+  if (!plan) return null
+  const left = Math.max(0, Math.ceil((plan.at - now) / 1000))
+  const urgent = left <= 60
+  const clock = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
+  return (
+    <aside className={'serverCountdown' + (urgent ? ' urgent' : '')}>
+      <Clock3 aria-hidden="true" size={18} />
+      <div>
+        <strong role="alert">
+          {left === 0 ? '服务器正在更新' : urgent && plan.forced ? '最后一分钟，服务器即将强制更新' : '服务器即将更新'}
+          {' · ' + plan.version}
+        </strong>
+        <span>
+          {plan.forced ? '语音、直播和文件传输会中断，请提前结束。' : '更新期间暂时无法加入语音或开始传输。'}
+          服务恢复后会自动重连。
+        </span>
+      </div>
+      <time role="timer" aria-label="距离服务器更新">{clock}</time>
+    </aside>
+  )
+}
 
 export function ServerUpdate({ session }: { session: Session }) {
   const [state, setState] = useState<ReleaseState>()
@@ -105,7 +142,7 @@ export function ServerUpdate({ session }: { session: Session }) {
       }
     }
     void read()
-    const timer = window.setInterval(read, 10000)
+    const timer = window.setInterval(read, 4000)
     return () => {
       stopped = true
       clearInterval(timer)
@@ -140,7 +177,23 @@ export function ServerUpdate({ session }: { session: Session }) {
       <strong>Mac 服务端 {state.current}</strong>
       {state.pending ? (
         <>
-          <span>{state.pending} 已就绪，所有人离线后自动安装。</span>
+          <span>{state.pending} 已就绪</span>
+          {state.deadline ? (
+            <>
+              {state.activity && !state.activity.unknown && (
+                <span>
+                  在线 {state.activity.online} 人 · 语音 {state.activity.voice} 人 · 直播 {state.activity.live} 人
+                  {' · '}{state.activity.transfers ? '有文件传输' : '无文件传输'}
+                </span>
+              )}
+              <span>
+                {state.activity?.unknown
+                  ? '正在确认语音状态，暂缓自动更新。'
+                  : '没有语音、直播和文件传输时自动更新。'}
+                最迟 {new Date(state.deadline).toLocaleString()} 强制更新。
+              </span>
+            </>
+          ) : <span>当前启动器将在全员离线后安装。</span>}
           {confirm === state.pending && <span role="alert">立即更新会中断所有人的语音、直播和传输。</span>}
           <button disabled={busy} onClick={() => void install()}>
             {confirm === state.pending ? '确认中断并更新' : '立即更新'}

@@ -39,6 +39,7 @@ import {
   Check,
 } from 'lucide-react'
 import { Account, type HubProps } from './account'
+import { ServerCountdown } from './updates'
 import { MemberPanel, Roster, Stage, Player } from './lobby'
 import { Modal, Settings } from './options'
 import { chimes, type Effects } from './cues'
@@ -299,6 +300,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
         </>
       )}
       <section className="mainPane">
+        <ServerCountdown session={session} />
         <header>
           <button
             className="icon panelToggle"
