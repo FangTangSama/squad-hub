@@ -46,6 +46,8 @@ type hub struct {
 	db       *sql.DB
 	locks    [64]sync.Mutex
 	channels channelState
+	updates  rollout
+	boot     string
 }
 
 func random(n int) string {
@@ -117,7 +119,7 @@ func loadHub(dir string) (*hub, error) {
 	if e != nil {
 		return nil, e
 	}
-	h := &hub{dir: dir}
+	h := &hub{dir: dir, boot: random(12)}
 	if e = json.Unmarshal(data, &h.config); e != nil {
 		return nil, e
 	}
@@ -197,19 +199,19 @@ func (h *hub) routes() http.Handler {
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		respond(w, map[string]any{"serverVersion": serverVersion, "minClient": minClient, "user": user, "members": names, "token": h.token(user, "squad", speaker),
+		respond(w, map[string]any{"serverVersion": serverVersion, "boot": h.boot, "minClient": minClient, "user": user, "members": names, "token": h.token(user, "squad", speaker),
 			"busToken": h.token(user, "squad-files", signalling), "owner": user == h.Owner, "storage": h.available()})
 	}))
 	h.channelRoutes(m)
 	h.updateRoutes(m)
 	m.HandleFunc("GET /api/connections", h.auth(connectionPaths(tailStatus, time.Now)))
 	m.HandleFunc("GET /api/files", h.auth(h.list))
-	m.HandleFunc("POST /api/files", h.auth(h.create))
+	m.HandleFunc("POST /api/files", h.fileRequest(h.auth(h.create)))
 	m.HandleFunc("HEAD /api/files/{id}", h.auth(h.transfer))
-	m.HandleFunc("PATCH /api/files/{id}", h.auth(h.transfer))
+	m.HandleFunc("PATCH /api/files/{id}", h.fileRequest(h.auth(h.transfer)))
 	m.HandleFunc("POST /api/files/{id}/ticket", h.auth(h.ticket))
-	m.HandleFunc("POST /api/files/{id}/prefix", h.auth(h.prefix))
-	m.HandleFunc("GET /media/{id}", h.media)
+	m.HandleFunc("POST /api/files/{id}/prefix", h.fileRequest(h.auth(h.prefix)))
+	m.HandleFunc("GET /media/{id}", h.fileRequest(h.media))
 	up, _ := url.Parse("http://127.0.0.1:7880")
 	proxy := httputil.NewSingleHostReverseProxy(up)
 	m.Handle("/rtc", proxy)
@@ -224,6 +226,9 @@ func (h *hub) routes() http.Handler {
 		if h.release != "" && r.URL.Path != "/health/ready" {
 			if _, err := os.Stat(filepath.Join(h.dir, "maintenance")); !os.IsNotExist(err) {
 				http.Error(w, "服务更新中，请稍后重试", http.StatusServiceUnavailable)
+				return
+			}
+			if !h.admit(w, r) {
 				return
 			}
 		}
@@ -274,6 +279,9 @@ func main() {
 	}
 	defer h.db.Close()
 	h.release = *release
+	if h.release != "" {
+		go h.scheduleUpdates()
+	}
 	go runDailyBackups(h.dir)
 	srv := http.Server{Addr: *addr, Handler: h.routes(), ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	log.Printf("SquadHub at http://%s, storage ready: %t", *addr, h.available())

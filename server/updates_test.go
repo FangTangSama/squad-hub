@@ -11,6 +11,7 @@ import (
 	"squadhub/internal/release"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOwnerUpload(t *testing.T) {
@@ -54,6 +55,9 @@ func TestOwnerUpload(t *testing.T) {
 	post("North", "0.4.1", pack("../launcher"), false, 400)
 	post("North", "0.4.2", bundle, false, 400)
 	post("North", "0.4.1", bundle, false, 202)
+	if left := time.Until(deadline(filepath.Join(x.dir, "queued"))); left < 24*time.Hour-time.Minute || left > 24*time.Hour {
+		t.Fatal("expected a 24 hour deadline after the upload")
+	}
 	post("North", "0.4.1", bundle, false, 409)
 	post("West", "0.4.1/now", nil, false, 403)
 	post("North", "0.4.2/now", nil, false, 409)

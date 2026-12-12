@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"squadhub/internal/release"
 	"strings"
+	"time"
 )
 
 const installer = release.Installer
@@ -29,6 +30,9 @@ func updateOrigin(r *http.Request) string {
 }
 
 func (h *hub) updateRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/maintenance", h.auth(h.maintenance))
+	m.HandleFunc("POST /api/transfers/{id}", h.auth(h.fileState))
+	m.HandleFunc("DELETE /api/transfers/{id}", h.auth(h.fileState))
 	m.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
 		if err := h.db.PingContext(r.Context()); err != nil {
 			http.Error(w, "database unavailable", 503)
@@ -69,6 +73,29 @@ func (h *hub) updateRoutes(m *http.ServeMux) {
 	m.HandleFunc("/updates/", http.NotFound)
 }
 
+func (h *hub) maintenance(w http.ResponseWriter, r *http.Request, user string) {
+	h.updates.mu.Lock()
+	defer h.updates.mu.Unlock()
+	dir := filepath.Join(h.dir, "queued")
+	v := release.Text(dir, "version")
+	if v == "" {
+		dir = filepath.Join(h.dir, "pending")
+		v = release.Text(dir, "version")
+	}
+	info := map[string]any{"boot": h.boot, "current": serverVersion, "pending": v, "now": time.Now().UnixMilli()}
+	if end := deadline(dir); v != "" && !end.IsZero() {
+		info["deadline"] = end.UnixMilli()
+		if !h.updates.drain.IsZero() {
+			info["installAt"] = h.updates.drain.UnixMilli()
+		}
+	}
+	if user == h.Owner && r.URL.Path == "/api/admin/updates" {
+		info["activity"] = h.updates.observed
+		info["result"] = release.Text(h.dir, "last-update")
+	}
+	respond(w, info)
+}
+
 func (h *hub) adminUpdate(w http.ResponseWriter, r *http.Request, user string) {
 	if user != h.Owner || user == "" {
 		http.Error(w, "仅限房主", 403)
@@ -78,10 +105,10 @@ func (h *hub) adminUpdate(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "需要由启动器管理的小队服务", 503)
 		return
 	}
-	pending := filepath.Join(h.dir, "pending")
+	queued := filepath.Join(h.dir, "queued")
 	v := r.PathValue("version")
 	if r.Method == http.MethodGet {
-		respond(w, map[string]string{"current": serverVersion, "pending": release.Text(pending, "version"), "result": release.Text(h.dir, "last-update")})
+		h.maintenance(w, r, user)
 		return
 	}
 	if !release.Newer(v, serverVersion) {
@@ -89,28 +116,33 @@ func (h *hub) adminUpdate(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/now") {
-		if release.Text(pending, "version") != v {
+		h.updates.mu.Lock()
+		defer h.updates.mu.Unlock()
+		if release.Text(queued, "version") != v {
 			http.Error(w, "待安装版本已变化", 409)
 			return
 		}
-		if err := release.Atomic(pending, "force", v); err != nil {
+		if err := h.dispatch(v, time.Now()); err != nil {
 			http.Error(w, "无法安排更新", 503)
 			return
 		}
 	} else {
-		if _, err := os.Stat(pending); !os.IsNotExist(err) {
-			http.Error(w, "已有待安装版本", 409)
+		if !h.updates.publish.TryLock() {
+			http.Error(w, "已有上传任务", 409)
 			return
+		}
+		defer h.updates.publish.Unlock()
+		for _, dir := range []string{queued, filepath.Join(h.dir, "pending")} {
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				http.Error(w, "已有待安装版本", 409)
+				return
+			}
 		}
 		if r.ContentLength > release.MaxBytes {
 			http.Error(w, "发布包过大", 413)
 			return
 		}
 		if err := release.Queue(h.dir, v, r.Header.Get("X-SHA256"), r.Body); err != nil {
-			if _, e := os.Stat(pending); e == nil {
-				http.Error(w, "已有待安装版本", 409)
-				return
-			}
 			http.Error(w, "发布包校验或暂存失败", 400)
 			return
 		}

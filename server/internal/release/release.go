@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const Installer = "SquadHub-setup.exe"
@@ -59,7 +60,8 @@ func Atomic(dir, name, value string) error {
 }
 
 // Queue publishes only a complete upload with a verified digest. Only one
-// pending folder can be renamed into place. Concurrent publishers get 409.
+// queued folder can be renamed into place. The launcher only sees pending
+// after scheduling, so a version uploaded during a transfer stays staged.
 func Queue(dir, v, expected string, body io.Reader) error {
 	if !Valid(v) {
 		return errors.New("bad version")
@@ -95,7 +97,10 @@ func Queue(dir, v, expected string, body io.Reader) error {
 	if err = Atomic(tmp, "version", v); err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(dir, "pending"))
+	if err = Atomic(tmp, "deadline", strconv.FormatInt(time.Now().Add(24*time.Hour).UnixMilli(), 10)); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, "queued"))
 }
 
 func Extract(pending, dest, v string) error {
