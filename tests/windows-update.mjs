@@ -23,7 +23,7 @@ const exe = join(install, app + '.exe')
 const profile = join(dir, 'webview')
 const dist = join(dir, 'feed')
 const fixture = (v) => resolve('.tools', 'nsis-' + v, 'SquadHub-setup.exe')
-const hub = resolve('.tools/hub-next.exe')
+const hub = process.env.SQUAD_UPDATE_HUB_BIN || resolve('.tools/hub-next.exe')
 const lk = resolve('.tools/lkwin/livekit-server.exe')
 const url = 'http://127.0.0.1:17460'
 const env = {
@@ -33,6 +33,33 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
     '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --mute-audio',
 }
+// NSIS keeps the previous install path and language by default. Only forget
+// these two installer preferences for a confirmed, uninstalled local fixture.
+// Do not request /DELETEAPPDATA or touch an unrelated test installation.
+function forgetInstallerPreferences() {
+  ps(
+    String.raw`
+      $ErrorActionPreference = 'Stop'
+      $subkey = 'Software\squadhub\SquadHubUpdateTest'
+      if ((Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SquadHubUpdateTest') -or
+          (Get-Process SquadHubUpdateTest -ErrorAction SilentlyContinue)) { return }
+      $user = [Microsoft.Win32.Registry]::CurrentUser
+      $key = $user.OpenSubKey($subkey)
+      if (!$key) { return }
+      try {
+        $path = $key.GetValue('')
+        if (!$path -or $key.SubKeyCount -ne 0 -or
+            ($key.GetValueNames() | Where-Object { $_ -notin '', 'Installer Language' })) { return }
+        $pattern = '^' + [regex]::Escape($env:FIXTURE_ROOT) + '\\nsis-test-[a-zA-Z0-9_-]{6}\\installed$'
+        if ($path -notmatch $pattern -or !(Test-Path -LiteralPath $path -PathType Container) -or
+            (Test-Path -LiteralPath (Join-Path $path 'SquadHubUpdateTest.exe'))) { return }
+      } finally { $key.Dispose() }
+      $user.DeleteSubKey($subkey, $false)
+    `,
+    { ...process.env, FIXTURE_ROOT: resolve('.tools') },
+  )
+}
+forgetInstallerPreferences()
 assert.equal(
   ps(
     String.raw`if((Test-Path 'HKCU:\Software\squadhub\SquadHubUpdateTest') -or (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SquadHubUpdateTest') -or (Get-Process SquadHubUpdateTest -ErrorAction SilentlyContinue)){'exists'}`,
@@ -153,6 +180,7 @@ try {
     )
     run(uninstaller, ['/S', '_?=' + install], { timeout: 45000 })
     assert.ok(!existsSync(exe), 'fixture removal incomplete')
+    forgetInstallerPreferences()
     console.log('Removed the isolated NSIS fixture')
   }
 }
