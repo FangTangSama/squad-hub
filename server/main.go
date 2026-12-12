@@ -31,7 +31,9 @@ import (
 var frontend embed.FS
 var b64 = base64.RawURLEncoding
 
-const serverVersion = "0.3.2"
+var serverVersion = "0.4.0"
+
+const minClient = "0.4.0"
 
 type config struct {
 	Key, Secret, Storage, Volume string
@@ -40,6 +42,8 @@ type config struct {
 }
 type hub struct {
 	config
+	dir      string
+	release  string
 	db       *sql.DB
 	locks    [64]sync.Mutex
 	channels channelState
@@ -114,7 +118,7 @@ func loadHub(dir string) (*hub, error) {
 	if e != nil {
 		return nil, e
 	}
-	h := &hub{}
+	h := &hub{dir: dir}
 	if e = json.Unmarshal(data, &h.config); e != nil {
 		return nil, e
 	}
@@ -194,10 +198,11 @@ func (h *hub) routes() http.Handler {
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		respond(w, map[string]any{"serverVersion": serverVersion, "user": user, "members": names, "token": h.token(user, "squad", speaker),
+		respond(w, map[string]any{"serverVersion": serverVersion, "minClient": minClient, "user": user, "members": names, "token": h.token(user, "squad", speaker),
 			"busToken": h.token(user, "squad-files", signalling), "owner": user == h.Owner, "storage": h.available()})
 	}))
 	h.channelRoutes(m)
+	h.updateRoutes(m)
 	m.HandleFunc("GET /api/files", h.auth(h.list))
 	m.HandleFunc("POST /api/files", h.auth(h.create))
 	m.HandleFunc("HEAD /api/files/{id}", h.auth(h.transfer))
@@ -237,6 +242,7 @@ func (h *hub) routes() http.Handler {
 }
 func main() {
 	dir := flag.String("data", "data", "private config and database directory")
+	release := flag.String("release", "", "version directory selected by the launcher")
 	initNames := flag.String("init", "", "create config with comma-separated member names")
 	ip := flag.String("ip", "127.0.0.1", "Mac Tailscale IPv4 for LiveKit ICE")
 	storage := flag.String("storage", "", "path on mounted volume for files")
@@ -261,6 +267,7 @@ func main() {
 		log.Fatal(e)
 	}
 	defer h.db.Close()
+	h.release = *release
 	srv := http.Server{Addr: *addr, Handler: h.routes(), ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	log.Printf("SquadHub at http://%s, storage ready: %t", *addr, h.available())
 	log.Fatal(srv.ListenAndServe())
