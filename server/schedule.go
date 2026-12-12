@@ -130,9 +130,8 @@ func (h *hub) dispatch(v, trigger string, now time.Time) error {
 	return nil
 }
 
-// With only chat members online, give them time to see the banner. During the
-// final five minutes respect the announced deadline. A new activity or failed
-// room query cancels an early switch, but cannot postpone the 24-hour limit.
+// Voice and chat get the same short warning. Only streams, transfers or
+// uncertain activity stop an early switch. Never extend the 24-hour deadline.
 func (h *hub) consider(now time.Time, inspect func(string) (rooms.Activity, error)) error {
 	q := filepath.Join(h.dir, "queued")
 	v := release.Text(q, "version")
@@ -164,7 +163,7 @@ func (h *hub) consider(now time.Time, inspect func(string) (rooms.Activity, erro
 	a := h.currentActivity(state, err)
 	h.updates.observed = a
 	if now.Before(end) {
-		if a.Unknown || a.Voice > 0 || a.Live > 0 || a.Transfers > 0 || (a.Online > 0 && end.Sub(now) <= 5*time.Minute) {
+		if a.Unknown || a.Live > 0 || a.Transfers > 0 {
 			h.updates.drain = time.Time{}
 			return nil
 		}
@@ -172,6 +171,9 @@ func (h *hub) consider(now time.Time, inspect func(string) (rooms.Activity, erro
 			delay := 2 * time.Second
 			if a.Online > 0 {
 				delay = 12 * time.Second
+			}
+			if end.Sub(now) <= delay {
+				return nil // keep the shorter final countdown already on screen
 			}
 			h.updates.drain = now.Add(delay)
 			return nil

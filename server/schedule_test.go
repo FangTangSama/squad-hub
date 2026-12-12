@@ -51,9 +51,8 @@ func TestScheduleActivity(t *testing.T) {
 		}
 	}
 	check(0, false, "")
-	a.Live = 0
 	check(15*time.Second, false, "")
-	a.Voice = 0
+	a.Live = 0
 	path := "transfers/01000000-0000-0000-0000-000000000001?sid=session"
 	x.call(204, "North", "POST", path, "")
 	check(30*time.Second, false, "")
@@ -73,16 +72,41 @@ func TestScheduleActivity(t *testing.T) {
 	a.Data["North"] = "different-session"
 	check(80*time.Second, false, "")
 	check(85*time.Second, false, "")
-	a.Voice = 1
+	a.Live = 1
 	check(95*time.Second, false, "")
 	if !x.updates.drain.IsZero() {
-		t.Fatal("late voice join must cancel early install")
+		t.Fatal("a new stream must cancel early install")
 	}
-	a.Voice = 0
+	a.Live = 0
 	check(100*time.Second, false, "")
 	check(113*time.Second, false, "9.0.0")
 	if release.Text(filepath.Join(x.dir, "pending"), "force") != "9.0.0" || release.Text(filepath.Join(x.dir, "pending"), "trigger") != "idle" {
 		t.Fatal("launcher handoff missing")
+	}
+}
+
+func TestScheduleVoiceOnly(t *testing.T) {
+	for _, left := range []time.Duration{23 * time.Hour, 4 * time.Minute, 9 * time.Second} {
+		t.Run(left.String(), func(t *testing.T) {
+			x, end := staged(t)
+			start := end.Add(-left)
+			voice := func(string) (rooms.Activity, error) {
+				return rooms.Activity{Online: 2, Voice: 2}, nil
+			}
+			delay := min(12*time.Second, left)
+			for _, offset := range []time.Duration{0, delay - time.Millisecond, delay} {
+				if err := x.consider(start.Add(offset), voice); err != nil {
+					t.Fatal(err)
+				}
+				dispatched := release.Text(filepath.Join(x.dir, "pending"), "version") == "9.0.0"
+				if dispatched != (offset == delay) {
+					t.Fatalf("unexpected handoff at %s with two voice participants", offset)
+				}
+				if offset == 0 && left > delay && !x.updates.drain.Equal(start.Add(delay)) {
+					t.Fatal("voice must receive the short notice immediately")
+				}
+			}
+		})
 	}
 }
 
@@ -97,7 +121,10 @@ func TestScheduleDeadline(t *testing.T) {
 	x.call(401, "invalid", "GET", "maintenance", "")
 	x.call(403, "West", "POST", "admin/updates/9.0.0/now", "")
 	calls := 0
-	active := func(string) (rooms.Activity, error) { calls++; return rooms.Activity{Online: 1, Voice: 1}, nil }
+	active := func(string) (rooms.Activity, error) {
+		calls++
+		return rooms.Activity{Online: 1, Voice: 1, Live: 1}, nil
+	}
 	for _, d := range []time.Duration{5 * time.Minute, time.Minute, time.Second} {
 		if err := x.consider(end.Add(-d), active); err != nil {
 			t.Fatal(err)
