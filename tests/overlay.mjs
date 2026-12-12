@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -97,8 +97,53 @@ export async function checkOverlay(p, pid, url, key, checkTray) {
     await button(p, '用户设置').click()
     await button(p, '本机').click()
     await mode.click()
-    await p.keyboard.press('Escape')
     console.log('Background video paused, voice track remained live, stream returned after tray restore')
+    const automatic = p.getByRole('switch', { name: '自动识别游戏' })
+    await automatic.click()
+    const list = p.getByRole('textbox', { name: '游戏程序名' })
+    await list.fill('*.exe')
+    await button(p, '保存游戏列表').click()
+    await p.locator('dialog .error').filter({ hasText: '文件名' }).waitFor()
+    await list.fill('powershell.exe')
+    await button(p, '保存游戏列表').click()
+    await p.waitForFunction(() => localStorage.getItem('squadhub.games') === 'powershell.exe')
+    await p.keyboard.press('Escape')
+    const fixture = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-File', resolve('tests/game-window.ps1')],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+    )
+    const foreground = new Promise((resolve) => {
+      fixture.stdout.once('data', (data) => resolve(String(data).trim() === 'game window in foreground'))
+      fixture.once('exit', () => resolve(false))
+    })
+    const exited = new Promise((resolve) => fixture.once('exit', resolve))
+    const simulate = (payload) =>
+      p.evaluate(
+        (payload) => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'squad-game', payload }),
+        payload,
+      )
+    try {
+      const focused = await foreground
+      if (!focused) {
+        console.log('No foreground grant. Native switching unverified, testing simulated match events.')
+        await simulate(true)
+      }
+      await p.locator('[data-game-mode="background"]').waitFor({ state: 'attached', timeout: 8000 })
+      visible(true)
+      assert.equal(await exited, 0)
+      if (!focused) await simulate(false)
+      await p.locator('[data-game-mode]').waitFor({ state: 'detached' })
+      visible(false)
+      console.log(focused ? 'Native foreground match passed' : 'Simulated game transitions passed')
+    } finally {
+      if (fixture.exitCode === null) fixture.kill()
+    }
+    await button(p, '用户设置').click()
+    await button(p, '本机').click()
+    await automatic.click()
+    await list.waitFor({ state: 'detached' })
+    await p.keyboard.press('Escape')
   } finally {
     await browser.close()
   }
