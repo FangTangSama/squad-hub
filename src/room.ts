@@ -251,6 +251,9 @@ export class Voice {
     const { width, height, fps } = presets[index]
     let stream: MediaStream | undefined
     try {
+      const supported = navigator.mediaDevices.getSupportedConstraints?.() as
+        (MediaTrackSupportedConstraints & { restrictOwnAudio?: boolean }) | undefined
+      const restrict = supported?.restrictOwnAudio === true
       const options = {
         video: {
           displaySurface: 'window',
@@ -260,9 +263,10 @@ export class Voice {
         },
         audio:
           withSound && !pid
-            ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+            ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+                ...(restrict ? { restrictOwnAudio: true } : {}) }
             : false,
-        systemAudio: 'exclude',
+        systemAudio: withSound && !pid ? 'include' : 'exclude',
         windowAudio: withSound && !pid ? 'window' : 'exclude',
         selfBrowserSurface: 'exclude',
       }
@@ -281,7 +285,9 @@ export class Voice {
         sound = native.track
       }
       if (this.closed || video.readyState !== 'live') throw Error('已停止共享')
-      const allowSound = withSound && sound && (pid > 0 || surface === 'window' || surface === 'browser')
+      const settings = sound?.getSettings() as (MediaTrackSettings & { restrictOwnAudio?: boolean }) | undefined
+      const blocked = !pid && surface !== 'browser' && !(restrict && settings?.restrictOwnAudio === true)
+      const allowSound = withSound && sound && !blocked
       if (!allowSound) sound?.stop()
       video.contentHint = 'motion'
       video.onended = () => void this.stopShare()
@@ -301,7 +307,7 @@ export class Voice {
           forceStereo: true,
         })
       } else if (withSound) {
-        this.warn('这次只共享了画面。请选择应用窗口并勾选分享音频，部分 WebView 不提供这个选项。')
+        this.warn(blocked ? '当前浏览器无法排除语音，这次没有共享声音；改为共享浏览器标签页，或使用 Windows 桌面版，可以带声音' : '这次只共享了画面，请在选择器中勾选分享音频。')
       }
       if (!stream.active || this.closed || stream.getVideoTracks()[0].readyState === 'ended')
         await this.stopShare()
