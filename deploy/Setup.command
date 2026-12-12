@@ -4,6 +4,9 @@ umask 077
 cd "$(dirname "$0")"
 state="$HOME/Library/Application Support/SquadHub"
 mkdir -p "$state"
+if [ ! -f "$state/active" ]; then
+    ./launcher -data "$state" -bootstrap "$PWD"
+fi
 if [ ! -f "$state/hub.json" ]; then
     printf 'Mac mini 的 Tailscale IPv4 地址，形如 100.x.y.z  '
     read -r ip
@@ -22,7 +25,9 @@ if [ ! -f "$state/hub.json" ]; then
         echo '请填写有效的小队昵称和 Tailscale 地址。'
         exit 1
     fi
-    ./squadhub -data "$state" -ip "$ip" -init "$names" -storage "$storage/SquadHubFiles"
+    version="$(cat "$state/active")"
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+    "$state/versions/$version/squadhub" -data "$state" -ip "$ip" -init "$names" -storage "$storage/SquadHubFiles"
 fi
 echo '请在本机保管配置文件。只给每人单独发送 Members 中他自己的密钥，切勿分享整个文件。'
 echo "$state/hub.json"
