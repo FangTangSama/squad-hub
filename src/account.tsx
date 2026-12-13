@@ -6,9 +6,8 @@ export type { Session } from './session'
 import { API, message, pause, RequestError } from './files'
 import { saveLogin, getLogin, forgetLogin, preference, type Login } from './device'
 import { chimes } from './cues'
-import { World } from './art'
+import { Avatar, Mark, World } from './art'
 import { ClientUpdate, UpdateContext, useWindowsUpdate } from './updates'
-import mark from '../mark.svg'
 
 export type HubProps = {
   session: Session
@@ -49,7 +48,7 @@ function SignIn({
     <main className="login">
       <World />
       <div className="wordmark">
-        <img src={mark} alt="" />
+        <Mark />
         SquadHub
       </div>
       <form className="auth" onSubmit={submit}>
@@ -61,6 +60,11 @@ function SignIn({
           </div>
         ) : (
           <>
+            <div className="authFaces" aria-hidden>
+              {[1, 0, 2, 3, 4].map((i) => (
+                <Avatar key={i} index={i} />
+              ))}
+            </div>
             <div className="authTitle">
               <h1>{quick ? '欢迎回来，' + saved.user : '加入语音频道'}</h1>
               <p>{quick ? new URL(saved.server).host : '输入小队地址和你的个人密钥'}</p>

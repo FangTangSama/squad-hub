@@ -1,3 +1,4 @@
+import './themes'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { listen } from '@tauri-apps/api/event'
@@ -48,7 +49,7 @@ import { presets } from './room'
 import { download, format, message, type Stored, type Status } from './files'
 import { Direct, type Incoming } from './direct'
 import { windows, windowList } from './audio'
-import mark from '../mark.svg'
+import { Mark } from './art'
 import './style.css'
 import './channels.css'
 
@@ -258,7 +259,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
           aria-current={tab === 'voice' ? 'page' : undefined}
           onClick={() => void choose(session.current ?? session.channels.find((c) => c.id === 'lobby')!)}
         >
-          <img src={mark} alt="" />
+          <Mark />
         </button>
         <span className="divider" />
         <button

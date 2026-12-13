@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, Keyboard, LockKeyhole, Play, Trash2, Volume2, X } from 'lucide-react'
 import { chimes, groups, type Effects, type Group } from './cues'
 import { desktop } from './room'
@@ -7,6 +7,7 @@ import { actions, labels, defaults, keyName, type Action, type Hotkeys } from '.
 import type { Session } from './account'
 import { RoleSettings } from './roles'
 import { ClientUpdate, ServerUpdate } from './updates'
+import { themes, useTheme } from './themes'
 
 export function Modal({
   title,
@@ -209,6 +210,40 @@ function GameDetection({ session }: { session: Session }) {
   )
 }
 
+function ThemePicker() {
+  const [current, choose] = useTheme()
+  return (
+    <div className="themePicker" role="radiogroup" aria-label="界面主题">
+      {themes.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="radio"
+          aria-checked={current === t.id}
+          className="themeCard"
+          title={t.name + ' · ' + t.label}
+          onClick={() => choose(t.id)}
+        >
+          <span
+            className="themeSwatch"
+            aria-hidden
+            style={{ '--s0': t.swatch[0], '--s1': t.swatch[1], '--s2': t.swatch[2], '--s3': t.swatch[3] } as CSSProperties}
+          >
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+          <b>{t.name}</b>
+          <small>
+            {t.label} · {t.note}
+          </small>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function Settings({
   session,
   leave,
@@ -300,6 +335,10 @@ export function Settings({
       {page === 'keys' && <Shortcuts keys={session.keys} />}
       {page === 'device' && (
         <div className="settingsPage" key="device">
+          <div className="settingGroup">
+            <h4>外观</h4>
+            <ThemePicker />
+          </div>
           <ClientUpdate settings />
           {windows && (
             <>

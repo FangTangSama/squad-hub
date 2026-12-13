@@ -98,6 +98,27 @@ export const Face = memo(function Face({ index = 0 }: { index?: number }) {
   )
 })
 
+// The SquadHub mark drawn inline so every theme can recolour it.
+export function Mark({ className = '' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 512 512" className={'mark ' + className} aria-hidden>
+      <rect width="512" height="512" rx="152" style={{ fill: 'var(--mark-bg)' }} />
+      <path
+        d="M81 234C81 130 148 94 256 94C364 94 431 130 431 234C431 339 367 377 256 377H239L157 426Q144 432 146 414L153 360Q81 336 81 234"
+        style={{ fill: 'var(--mark-fg)' }}
+      />
+      <path
+        d="M156 213V256M206 181V288M256 149V315M306 181V288M356 213V256"
+        fill="none"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        strokeWidth="31"
+        style={{ stroke: 'var(--mark-bars)' }}
+      />
+    </svg>
+  )
+}
+
 export function Avatar({ index, online }: { index: number; online?: boolean }) {
   return (
     <span className="avatar" style={theme(index)}>

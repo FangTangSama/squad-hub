@@ -1,0 +1,386 @@
+/*
+ * SquadHub design tokens.
+ * Every colour, radius, shadow, type size and motion value in the other style sheets
+ * comes from these variables, so a theme is only a different set of values.
+ * <html data-theme="…"> is set by themes.ts before the first render.
+ */
+:root {
+  /* Type */
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI Variable', Inter, 'Segoe UI', -apple-system,
+    'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI Variable', Inter, 'Segoe UI', -apple-system,
+    'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, ui-monospace, monospace;
+  --fs-micro: 11px;
+  --fs-xs: 12px;
+  --fs-s: 13px;
+  --fs-m: 14px;
+  --fs-l: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 26px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semi: 600;
+  --fw-bold: 700;
+  --tracking-label: 0.02em;
+  --label-case: none;
+
+  /* Shape */
+  --r-xs: 4px;
+  --r-s: 6px;
+  --r-m: 9px;
+  --r-l: 12px;
+  --r-xl: 16px;
+  --r-pill: 999px;
+
+  /* Motion: crisp and damped, never springy */
+  --dur-1: 140ms;
+  --dur-2: 180ms;
+  --dur-3: 220ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --press: 0.97;
+
+  /* Obsidian · default */
+  --bg-app: #0a0a0c;
+  --bg-side: #101013;
+  --bg-main: #131316;
+  --bg-raised: #1a1a1e;
+  --bg-overlay: #1c1c20;
+  --bg-inset: #0d0d0f;
+  --bg-hover: rgb(255 255 255 / 0.045);
+  --bg-active: rgb(255 255 255 / 0.08);
+  --line: rgb(255 255 255 / 0.07);
+  --line-strong: rgb(255 255 255 / 0.12);
+  --edge: rgb(255 255 255 / 0.06);
+  --text: #ededef;
+  --text-2: #a1a1aa;
+  --text-3: #7c7c86;
+  --accent: #ececef;
+  --accent-hover: #ffffff;
+  --accent-press: #d4d4d8;
+  --on-accent: #0a0a0c;
+  --accent-soft: rgb(255 255 255 / 0.08);
+  --accent-text: #ffffff;
+  --focus: #7aa2f7;
+  --ok: #3dd68c;
+  --ok-soft: rgb(61 214 140 / 0.14);
+  --warn: #f5a524;
+  --warn-soft: rgb(245 165 36 / 0.13);
+  --danger: #f2555a;
+  --danger-soft: rgb(242 85 90 / 0.14);
+  --danger-text: #ff8a8f;
+  --live: #f2555a;
+  --live-soft: rgb(242 85 90 / 0.15);
+  --mention: #f5b74f;
+  --mention-soft: rgb(245 183 79 / 0.09);
+  --link: #8ab4f8;
+  --signal-good: #8ab4f8;
+  --signal-off: rgb(255 255 255 / 0.18);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-2: 0 8px 24px rgb(0 0 0 / 0.38), 0 1px 3px rgb(0 0 0 / 0.3);
+  --shadow-pop: 0 24px 64px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.35);
+  --scrim: rgb(0 0 0 / 0.62);
+  --stage: #050506;
+  --tile-tint: 9%;
+  --tile-glow: 0%;
+  --mark-bg: #ececef;
+  --mark-fg: #0a0a0c;
+  --mark-bars: #ececef;
+  --grain: none;
+  --grain-opacity: 0;
+  --scheme: dark;
+}
+
+/* Tactical Studio · precision audio console: charcoal, amber, LED readouts */
+:root[data-theme='tactical'] {
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI Variable', Inter, 'Segoe UI', -apple-system,
+    'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --tracking-label: 0.09em;
+  --label-case: uppercase;
+  --r-xs: 2px;
+  --r-s: 4px;
+  --r-m: 6px;
+  --r-l: 8px;
+  --r-xl: 11px;
+  --bg-app: #0b0b0a;
+  --bg-side: #121211;
+  --bg-main: #151514;
+  --bg-raised: #1c1c1a;
+  --bg-overlay: #20201e;
+  --bg-inset: #0c0c0b;
+  --bg-hover: rgb(255 236 200 / 0.045);
+  --bg-active: rgb(255 178 36 / 0.09);
+  --line: rgb(255 255 255 / 0.07);
+  --line-strong: rgb(255 255 255 / 0.13);
+  --edge: rgb(255 255 255 / 0.07);
+  --text: #ebe7df;
+  --text-2: #a9a399;
+  --text-3: #817b71;
+  --accent: #ffb224;
+  --accent-hover: #ffc247;
+  --accent-press: #e99d13;
+  --on-accent: #1a1100;
+  --accent-soft: rgb(255 178 36 / 0.12);
+  --accent-text: #ffc552;
+  --focus: #ffb224;
+  --ok: #5ee08f;
+  --ok-soft: rgb(94 224 143 / 0.13);
+  --warn: #ff8f3d;
+  --warn-soft: rgb(255 143 61 / 0.13);
+  --danger: #ff5a4e;
+  --danger-soft: rgb(255 90 78 / 0.14);
+  --danger-text: #ff8d84;
+  --live: #ff5a4e;
+  --live-soft: rgb(255 90 78 / 0.15);
+  --mention: #ffb224;
+  --mention-soft: rgb(255 178 36 / 0.08);
+  --link: #ffcf7a;
+  --signal-good: #ffb224;
+  --signal-off: rgb(255 255 255 / 0.14);
+  --shadow-1: 0 1px 0 rgb(0 0 0 / 0.6);
+  --shadow-2: 0 6px 18px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --shadow-pop: 0 22px 56px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.4);
+  --stage: #070707;
+  --tile-tint: 0%;
+  --mark-bg: #ffb224;
+  --mark-fg: #151514;
+  --mark-bars: #ffb224;
+}
+
+/* Darkroom · warm, low-blue charcoal under a safelight, with still film grain */
+:root[data-theme='darkroom'] {
+  --r-s: 5px;
+  --r-m: 8px;
+  --r-l: 11px;
+  --r-xl: 14px;
+  --bg-app: #0e0a08;
+  --bg-side: #140f0c;
+  --bg-main: #17110e;
+  --bg-raised: #201813;
+  --bg-overlay: #241b16;
+  --bg-inset: #110c0a;
+  --bg-hover: rgb(255 222 196 / 0.045);
+  --bg-active: rgb(232 112 72 / 0.11);
+  --line: rgb(255 228 205 / 0.07);
+  --line-strong: rgb(255 228 205 / 0.13);
+  --edge: rgb(255 236 220 / 0.06);
+  --text: #eee3d4;
+  --text-2: #b5a593;
+  --text-3: #8d7d6c;
+  --accent: #e3693f;
+  --accent-hover: #ee7d55;
+  --accent-press: #c9572f;
+  --on-accent: #1c0c05;
+  --accent-soft: rgb(227 105 63 / 0.15);
+  --accent-text: #f4a07c;
+  --focus: #f4a07c;
+  --ok: #b3cf7a;
+  --ok-soft: rgb(179 207 122 / 0.13);
+  --warn: #e7ae55;
+  --warn-soft: rgb(231 174 85 / 0.13);
+  --danger: #e8564a;
+  --danger-soft: rgb(232 86 74 / 0.15);
+  --danger-text: #f38c82;
+  --live: #e8564a;
+  --live-soft: rgb(232 86 74 / 0.16);
+  --mention: #e7ae55;
+  --mention-soft: rgb(231 174 85 / 0.09);
+  --link: #e9bb8f;
+  --signal-good: #e7ae55;
+  --signal-off: rgb(255 228 205 / 0.15);
+  --shadow-2: 0 8px 26px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.35);
+  --shadow-pop: 0 26px 64px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.4);
+  --stage: #080605;
+  --tile-tint: 7%;
+  --mark-bg: #e3693f;
+  --mark-fg: #17110e;
+  --mark-bars: #e3693f;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 .92 0 0 0 0 .84 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+  --grain-opacity: 0.08;
+}
+
+/* Atelier · warm paper, editorial serif titles, clay and sage */
+:root[data-theme='atelier'] {
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia,
+    'PingFang SC', 'Microsoft YaHei UI', serif;
+  --r-xs: 6px;
+  --r-s: 8px;
+  --r-m: 11px;
+  --r-l: 15px;
+  --r-xl: 20px;
+  --bg-app: #ebe5db;
+  --bg-side: #f3eee6;
+  --bg-main: #f9f6f1;
+  --bg-raised: #ffffff;
+  --bg-overlay: #fffdfa;
+  --bg-inset: #f2ede5;
+  --bg-hover: rgb(60 42 28 / 0.045);
+  --bg-active: rgb(60 42 28 / 0.075);
+  --line: rgb(60 42 28 / 0.09);
+  --line-strong: rgb(60 42 28 / 0.17);
+  --edge: rgb(255 255 255 / 0.8);
+  --text: #221d18;
+  --text-2: #5c5248;
+  --text-3: #7a6f63;
+  --accent: #2a241f;
+  --accent-hover: #3b342d;
+  --accent-press: #171310;
+  --on-accent: #fbf8f3;
+  --accent-soft: rgb(168 84 52 / 0.1);
+  --accent-text: #a1512f;
+  --focus: #a1512f;
+  --ok: #3f8a64;
+  --ok-soft: rgb(63 138 100 / 0.12);
+  --warn: #a96b12;
+  --warn-soft: rgb(169 107 18 / 0.1);
+  --danger: #be3b31;
+  --danger-soft: rgb(190 59 49 / 0.1);
+  --danger-text: #b2352c;
+  --live: #c2453a;
+  --live-soft: rgb(194 69 58 / 0.11);
+  --mention: #b4761a;
+  --mention-soft: rgb(196 140 46 / 0.11);
+  --link: #a1512f;
+  --signal-good: #6b8f7a;
+  --signal-off: rgb(60 42 28 / 0.16);
+  --shadow-1: 0 1px 2px rgb(60 42 28 / 0.07);
+  --shadow-2: 0 1px 2px rgb(60 42 28 / 0.06), 0 10px 28px rgb(60 42 28 / 0.08);
+  --shadow-pop: 0 2px 6px rgb(60 42 28 / 0.08), 0 28px 70px rgb(60 42 28 / 0.18);
+  --scrim: rgb(55 44 34 / 0.32);
+  --stage: #171411;
+  --tile-tint: 14%;
+  --mark-bg: #2a241f;
+  --mark-fg: #f9f6f1;
+  --mark-bars: #2a241f;
+  --scheme: light;
+}
+
+/* Signal · pure black, acid lime, square geometry and dot-matrix rules */
+:root[data-theme='signal'] {
+  --font-display: 'Segoe UI Variable Display', Inter, 'Segoe UI', -apple-system, 'PingFang SC',
+    'Microsoft YaHei UI', sans-serif;
+  --tracking-label: 0.12em;
+  --label-case: uppercase;
+  --r-xs: 1px;
+  --r-s: 2px;
+  --r-m: 3px;
+  --r-l: 4px;
+  --r-xl: 6px;
+  --bg-app: #000000;
+  --bg-side: #050505;
+  --bg-main: #080808;
+  --bg-raised: #0f0f0f;
+  --bg-overlay: #111111;
+  --bg-inset: #000000;
+  --bg-hover: rgb(255 255 255 / 0.05);
+  --bg-active: rgb(212 255 58 / 0.08);
+  --line: rgb(255 255 255 / 0.1);
+  --line-strong: rgb(255 255 255 / 0.18);
+  --edge: rgb(255 255 255 / 0.07);
+  --text: #f2f2f2;
+  --text-2: #a6a6a6;
+  --text-3: #7d7d7d;
+  --accent: #d4ff3a;
+  --accent-hover: #e2ff70;
+  --accent-press: #bde82b;
+  --on-accent: #080808;
+  --accent-soft: rgb(212 255 58 / 0.11);
+  --accent-text: #d4ff3a;
+  --focus: #d4ff3a;
+  --ok: #d4ff3a;
+  --ok-soft: rgb(212 255 58 / 0.12);
+  --warn: #ffd23a;
+  --warn-soft: rgb(255 210 58 / 0.12);
+  --danger: #ff4d2e;
+  --danger-soft: rgb(255 77 46 / 0.14);
+  --danger-text: #ff7a61;
+  --live: #ff4d2e;
+  --live-soft: rgb(255 77 46 / 0.14);
+  --mention: #d4ff3a;
+  --mention-soft: rgb(212 255 58 / 0.06);
+  --link: #d4ff3a;
+  --signal-good: #f2f2f2;
+  --signal-off: rgb(255 255 255 / 0.16);
+  --shadow-1: none;
+  --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.12), 0 30px 80px rgb(0 0 0 / 0.8);
+  --scrim: rgb(0 0 0 / 0.72);
+  --stage: #000000;
+  --tile-tint: 0%;
+  --mark-bg: #d4ff3a;
+  --mark-fg: #000000;
+  --mark-bars: #d4ff3a;
+}
+
+/* Nebula · the original starry-squad look, kept with its illustrations */
+:root[data-theme='nebula'] {
+  --r-s: 6px;
+  --r-m: 9px;
+  --r-l: 14px;
+  --r-xl: 20px;
+  --bg-app: #0f1017;
+  --bg-side: #191a26;
+  --bg-main: #14151d;
+  --bg-raised: #20212d;
+  --bg-overlay: #232431;
+  --bg-inset: #12131a;
+  --bg-hover: rgb(255 255 255 / 0.055);
+  --bg-active: rgb(150 155 255 / 0.15);
+  --line: rgb(255 255 255 / 0.07);
+  --line-strong: rgb(255 255 255 / 0.13);
+  --edge: rgb(255 255 255 / 0.07);
+  --text: #f4f5fa;
+  --text-2: #b0b3c3;
+  --text-3: #8f93a6;
+  --accent: #6d72f6;
+  --accent-hover: #8084ff;
+  --accent-press: #5a5fe0;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(109 114 246 / 0.18);
+  --accent-text: #b3b6ff;
+  --focus: #adb0ff;
+  --ok: #48d59a;
+  --ok-soft: rgb(72 213 154 / 0.15);
+  --warn: #ffcc8d;
+  --warn-soft: rgb(255 204 141 / 0.13);
+  --danger: #ff6b78;
+  --danger-soft: rgb(237 72 102 / 0.15);
+  --danger-text: #ff9ba5;
+  --live: #ec4660;
+  --live-soft: rgb(255 88 105 / 0.14);
+  --mention: #efbb54;
+  --mention-soft: rgb(234 179 71 / 0.08);
+  --link: #87caff;
+  --signal-good: #8bcafa;
+  --signal-off: rgb(119 126 150 / 0.6);
+  --shadow-pop: 0 28px 75px rgb(0 0 0 / 0.45);
+  --scrim: rgb(6 7 16 / 0.68);
+  --stage: #08090d;
+  --tile-tint: 100%;
+  --tile-glow: 23%;
+  --mark-bg: #7378fb;
+  --mark-fg: #ffffff;
+  --mark-bars: #6165ef;
+}
+
+:root {
+  color-scheme: var(--scheme);
+}
+:root[data-theme='atelier'] {
+  color-scheme: light;
+}
+
+/* Legacy names kept for any rule or inline style that still refers to them. */
+:root {
+  --ink: var(--text);
+  --soft: var(--text-2);
+  --faint: var(--text-3);
+  --base: var(--bg-main);
+  --side: var(--bg-side);
+  --panel: var(--bg-raised);
+  --brand: var(--accent);
+  --lavender: var(--accent-text);
+  --green: var(--ok);
+  --coral: var(--danger-text);
+}
