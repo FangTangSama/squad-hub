@@ -51,122 +51,138 @@ function SignIn({
         <Mark />
         SquadHub
       </div>
-      <form className="auth" onSubmit={submit}>
-        {busy && (!secret || quick) ? (
-          <div className="loading">
-            <LoaderCircle className="spin" />
-            <h2>正在连接小队…</h2>
-            <p>{saved?.user}</p>
+      <div className="authShell">
+        <aside className="authShowcase" aria-hidden>
+          <div className="showRoom">
+            {[1, 0, 2, 3, 4, 5].map((i, n) => (
+              <span key={i} className={'showTile' + (n === 1 ? ' talking' : '')}>
+                <Avatar index={i} />
+                <i />
+              </span>
+            ))}
           </div>
-        ) : (
-          <>
-            <div className="authFaces" aria-hidden>
-              {[1, 0, 2, 3, 4].map((i) => (
-                <Avatar key={i} index={i} />
-              ))}
+          <div className="showCopy">
+            <b>SquadHub</b>
+            <p>只属于你们几个人的开黑频道</p>
+            <ul>
+              <li>低延迟语音</li>
+              <li>屏幕直播</li>
+              <li>文件直传</li>
+            </ul>
+          </div>
+        </aside>
+        <form className="auth" onSubmit={submit}>
+          {busy && (!secret || quick) ? (
+            <div className="loading">
+              <LoaderCircle className="spin" />
+              <h2>正在连接小队…</h2>
+              <p>{saved?.user}</p>
             </div>
-            <div className="authTitle">
-              <h1>{quick ? '欢迎回来，' + saved.user : '加入语音频道'}</h1>
-              <p>{quick ? new URL(saved.server).host : '输入小队地址和你的个人密钥'}</p>
-            </div>
-            {!quick && (
-              <>
-                <label className="field">
-                  服务器地址
-                  <span className="entry">
-                    <Link2 />
-                    <input
-                      required
-                      type="url"
-                      disabled={busy}
-                      placeholder="https://squad.example.ts.net"
-                      value={server}
-                      onChange={(e) => setServer(e.target.value)}
-                      autoCapitalize="none"
-                      spellCheck={false}
-                    />
-                  </span>
-                </label>
-                <label className="field">
-                  个人密钥
-                  <span className="entry">
-                    <KeyRound />
-                    <input
-                      required
-                      type={reveal ? 'text' : 'password'}
-                      disabled={busy}
-                      placeholder="粘贴成员密钥"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      value={secret}
-                      onChange={(e) => setSecret(e.target.value)}
-                    />
-                    <button
-                      className="icon"
-                      type="button"
-                      aria-label="显示或隐藏密钥"
-                      aria-pressed={reveal}
-                      onClick={() => setReveal(!reveal)}
-                    >
-                      {reveal ? <EyeOff /> : <Eye />}
-                    </button>
-                  </span>
-                </label>
-                <label className="check remember">
-                  <input
-                    type="checkbox"
-                    checked={remember}
-                    disabled={busy}
-                    onChange={(e) => setRemember(e.target.checked)}
-                  />
-                  <span>
-                    <Check />
-                  </span>
-                  记住此设备，下次自动加入
-                </label>
-              </>
-            )}
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
-            <ClientUpdate />
-            <button className="primary full" disabled={busy}>
-              {busy ? '正在连接…' : quick ? '重新加入' : '加入小队'}
-              {busy ? <LoaderCircle className="spin" /> : <ArrowRight />}
-            </button>
-            <div className="footnote">
-              <MicOff /> 加入时默认关闭麦克风
-            </div>
-            {saved && (
-              <div className="accountLinks">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSecret('')
-                    setOther(!other)
-                  }}
-                  disabled={busy}
-                >
-                  {quick ? '切换账号' : '返回已记住的账号'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSecret('')
-                    void forget()
-                  }}
-                  disabled={busy}
-                >
-                  忘记此设备
-                </button>
+          ) : (
+            <>
+              <div className="authTitle">
+                <h1>{quick ? '欢迎回来，' + saved.user : '加入语音频道'}</h1>
+                <p>{quick ? new URL(saved.server).host : '输入小队地址和你的个人密钥'}</p>
               </div>
-            )}
-          </>
-        )}
-      </form>
+              {!quick && (
+                <>
+                  <label className="field">
+                    服务器地址
+                    <span className="entry">
+                      <Link2 />
+                      <input
+                        required
+                        type="url"
+                        disabled={busy}
+                        placeholder="https://squad.example.ts.net"
+                        value={server}
+                        onChange={(e) => setServer(e.target.value)}
+                        autoCapitalize="none"
+                        spellCheck={false}
+                      />
+                    </span>
+                  </label>
+                  <label className="field">
+                    个人密钥
+                    <span className="entry">
+                      <KeyRound />
+                      <input
+                        required
+                        type={reveal ? 'text' : 'password'}
+                        disabled={busy}
+                        placeholder="粘贴成员密钥"
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={secret}
+                        onChange={(e) => setSecret(e.target.value)}
+                      />
+                      <button
+                        className="icon"
+                        type="button"
+                        aria-label="显示或隐藏密钥"
+                        aria-pressed={reveal}
+                        onClick={() => setReveal(!reveal)}
+                      >
+                        {reveal ? <EyeOff /> : <Eye />}
+                      </button>
+                    </span>
+                  </label>
+                  <label className="check remember">
+                    <input
+                      type="checkbox"
+                      checked={remember}
+                      disabled={busy}
+                      onChange={(e) => setRemember(e.target.checked)}
+                    />
+                    <span>
+                      <Check />
+                    </span>
+                    记住此设备，下次自动加入
+                  </label>
+                </>
+              )}
+              {error && (
+                <p className="error" role="alert">
+                  {error}
+                </p>
+              )}
+              <ClientUpdate />
+              <button className="primary full" disabled={busy}>
+                {busy ? '正在连接…' : quick ? '重新加入' : '加入小队'}
+                {busy ? <LoaderCircle className="spin" /> : <ArrowRight />}
+              </button>
+              <div className="footnote">
+                <MicOff /> 加入时默认关闭麦克风
+              </div>
+              {saved && (
+                <div className="accountLinks">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSecret('')
+                      setOther(!other)
+                    }}
+                    disabled={busy}
+                  >
+                    {quick ? '切换账号' : '返回已记住的账号'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSecret('')
+                      void forget()
+                    }}
+                    disabled={busy}
+                  >
+                    忘记此设备
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </form>
+      </div>
     </main>
   )
 }

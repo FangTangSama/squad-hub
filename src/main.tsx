@@ -1,5 +1,5 @@
 import './themes'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import { listen } from '@tauri-apps/api/event'
 import { streamOf } from './room'
@@ -50,8 +50,10 @@ import { download, format, message, type Stored, type Status } from './files'
 import { Direct, type Incoming } from './direct'
 import { windows, windowList } from './audio'
 import { Mark } from './art'
+import { Splitter, useWidth } from './resize'
 import './style.css'
 import './channels.css'
+import './shell.css'
 
 function Hub({ session, leave, forget, notice }: HubProps) {
   const [side, setSide] = useState(() => innerWidth > 700)
@@ -71,13 +73,16 @@ function Hub({ session, leave, forget, notice }: HubProps) {
   const others = profile.members.filter((n) => n !== profile.user)
   const peers = session.bus.remoteParticipants
   const inVoice = !!session.voiceId && !session.switching
+  const [sideWidth, setSideWidth] = useWidth('squadhub.side')
+  const [pinWidth, setPinWidth] = useWidth('squadhub.pin')
   useEffect(() => {
     if (!windows) return
     const background = () => session.setBackground(true)
     const update = () => session.setBackground(document.hidden || !document.hasFocus())
     // WebView2 can keep the document visible while the native tray window is hidden.
-    const unlisten = listen<boolean>('squad-background', ({payload}) => session.setBackground(payload))
-      .catch(() => undefined)
+    const unlisten = listen<boolean>('squad-background', ({ payload }) =>
+      session.setBackground(payload),
+    ).catch(() => undefined)
     window.addEventListener('blur', background)
     window.addEventListener('focus', update)
     document.addEventListener('visibilitychange', update)
@@ -243,86 +248,135 @@ function Hub({ session, leave, forget, notice }: HubProps) {
         : '开麦'
   const deafLabel = v.deaf ? '恢复声音' : '耳机静音'
   const liveCount = live.length + Number(v.sharing)
+  // While a stream fills the stage, the controls float over it instead of the sidebar.
+  const cinema = tab === 'voice' && (v.sharing || !!v.watching)
+  const controls = inVoice ? (
+    <div className="dock">
+      <button
+        className={'call ' + (mic ? '' : 'muted')}
+        aria-label={micLabel}
+        title={micLabel}
+        data-tip={micLabel}
+        disabled={v.ptt || v.listenOnly}
+        onClick={() => v.toggleMic()}
+      >
+        {mic ? <Mic /> : <MicOff />}
+        {v.ptt && !v.listenOnly && <small>{keyName(session.keys.bindings.talk)}</small>}
+      </button>
+      <button
+        className={'call ' + (v.deaf ? 'muted' : '')}
+        aria-label={deafLabel}
+        title={deafLabel}
+        data-tip={deafLabel}
+        onClick={() => v.deafen()}
+      >
+        {v.deaf ? <HeadphoneOff /> : <Headphones />}
+      </button>
+      <button
+        className="call"
+        title="声音板"
+        data-tip="声音板"
+        aria-label="声音板"
+        onClick={() => setDialog('board')}
+      >
+        <Music2 />
+      </button>
+      {v.listenOnly ? (
+        <span className="listenBadge">仅收听</span>
+      ) : (
+        <>
+          <button
+            className={'call' + (v.camera ? ' recording' : '')}
+            aria-pressed={v.camera}
+            aria-label={v.camera ? '关闭摄像头' : '开启摄像头'}
+            data-tip={v.camera ? '关闭摄像头' : v.sharing ? '请先停止屏幕共享' : '开启摄像头'}
+            title={v.camera ? '关闭摄像头' : '开启摄像头'}
+            disabled={cameraBusy || (v.sharing && !v.camera)}
+            onClick={() => void camera()}
+          >
+            <Video />
+          </button>
+          <button
+            className={'sendScreen ' + (v.sharing && !v.camera ? 'stop' : '')}
+            disabled={cameraBusy || v.camera}
+            title={v.camera ? '请先关闭摄像头' : v.sharing ? '停止共享' : '共享画面'}
+            onClick={() => (v.sharing ? void v.stopShare() : showShare())}
+          >
+            {v.sharing && !v.camera ? <Square /> : <MonitorUp />}
+            <span>{v.sharing && !v.camera ? '停止共享' : '共享画面'}</span>
+          </button>
+        </>
+      )}
+      <span className="vertical" />
+      <button
+        className="hang"
+        aria-label="离开频道"
+        data-tip="离开频道"
+        title="离开频道"
+        onClick={() => void session.move('')}
+      >
+        <PhoneOff />
+      </button>
+    </div>
+  ) : (
+    <button
+      className="joinVoice"
+      disabled={session.switching}
+      onClick={() => void choose(session.channels.find((c) => c.id === 'lobby')!)}
+    >
+      <Phone />
+      {session.switching ? '正在切换语音…' : '加入小队大厅'}
+    </button>
+  )
   return (
     <main
       className={'app ' + (side ? 'withSide' : '') + (session.saving ? ' reduce' : '')}
+      data-view={tab}
+      style={sideWidth ? ({ '--side-w': sideWidth + 'px' } as CSSProperties) : undefined}
       data-game-mode={session.saving ? 'background' : session.gameMode ? 'ready' : undefined}
       onPointerDown={() => {
         if (inVoice && !v.room.canPlaybackAudio) void v.room.startAudio().catch(() => {})
       }}
     >
-      <nav className="rail" aria-label="主导航">
-        <button
-          className="hubMark"
-          aria-label="小队首页"
-          title={session.current?.name ?? '加入小队大厅'}
-          aria-current={tab === 'voice' ? 'page' : undefined}
-          onClick={() => void choose(session.current ?? session.channels.find((c) => c.id === 'lobby')!)}
-        >
-          <Mark />
-        </button>
-        <span className="divider" />
-        <button
-          className="railButton"
-          aria-label="文字聊天"
-          title="文字聊天"
-          aria-current={tab === 'chat' ? 'page' : undefined}
-          onClick={() => openTab('chat')}
-        >
-          <MessageSquare />
-          {unread && <i />}
-        </button>
-        <button
-          className="railButton"
-          aria-label="文件传输"
-          title="文件传输"
-          aria-current={tab === 'files' ? 'page' : undefined}
-          onClick={() => openTab('files')}
-        >
-          <FolderOpen />
-          {progress && <i />}
-        </button>
-        <span className="spacer" />
-        <button
-          className="railBottom"
-          aria-label={cueTitle}
-          title={cueTitle}
-          onClick={() => {
-            change({ muted: !effects.muted })
-            if (effects.muted) chimes.play('on')
-          }}
-        >
-          {effects.muted ? <BellOff /> : <Bell />}
-        </button>
-        {!side && (
-          <button
-            className="railBottom gear"
-            aria-label="用户设置"
-            title="用户设置"
-            onClick={() => configure('audio')}
-          >
-            <Gear />
-          </button>
-        )}
-      </nav>
-      {side && (
-        <>
-          <button className="curtain" onClick={() => setSide(false)} aria-label="收起侧栏" />
-          <Roster
-            session={session}
-            watch={watch}
-            edit={setExpand}
-            settings={configure}
-            choose={(c) => void choose(c)}
-            manage={manage}
-            textId={textChannel.id}
-            tab={tab}
-          />
-        </>
-      )}
-      <section className="mainPane">
-        <ServerCountdown session={session} />
-        <header>
+      <header>
+        <nav className="rail" aria-label="主导航">
+          <Mark className="brandMark" />
+          <div className="modes">
+            <button
+              className="hubMark"
+              aria-label="小队首页"
+              title={session.current?.name ?? '加入小队大厅'}
+              aria-current={tab === 'voice' ? 'page' : undefined}
+              onClick={() => void choose(session.current ?? session.channels.find((c) => c.id === 'lobby')!)}
+            >
+              <Volume2 />
+              <span>语音</span>
+            </button>
+            <button
+              className="railButton"
+              aria-label="文字聊天"
+              title="文字聊天"
+              aria-current={tab === 'chat' ? 'page' : undefined}
+              onClick={() => openTab('chat')}
+            >
+              <MessageSquare />
+              <span>聊天</span>
+              {unread && <i />}
+            </button>
+            <button
+              className="railButton"
+              aria-label="文件传输"
+              title="文件传输"
+              aria-current={tab === 'files' ? 'page' : undefined}
+              onClick={() => openTab('files')}
+            >
+              <FolderOpen />
+              <span>文件</span>
+              {progress && <i />}
+            </button>
+          </div>
+        </nav>
+        <div className="bar">
           <button
             className="icon panelToggle"
             title="成员列表"
@@ -375,34 +429,91 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             {peers.size + 1} 人在线
           </span>
           <button
-            className="icon"
-            aria-label="声音设置"
-            title="声音设置"
-            onClick={() => configure('audio')}
+            className="icon cueToggle"
+            aria-label={cueTitle}
+            title={cueTitle}
+            onClick={() => {
+              change({ muted: !effects.muted })
+              if (effects.muted) chimes.play('on')
+            }}
           >
+            {effects.muted ? <BellOff /> : <Bell />}
+          </button>
+          {!side && (
+            <button
+              className="icon gear"
+              aria-label="用户设置"
+              title="用户设置"
+              onClick={() => configure('audio')}
+            >
+              <Gear />
+            </button>
+          )}
+          <button className="icon" aria-label="声音设置" title="声音设置" onClick={() => configure('audio')}>
             <AudioLines />
           </button>
-        </header>
+        </div>
+      </header>
+      {side && (
+        <>
+          <button className="curtain" onClick={() => setSide(false)} aria-label="收起侧栏" />
+          <Roster
+            session={session}
+            watch={watch}
+            edit={setExpand}
+            settings={configure}
+            choose={(c) => void choose(c)}
+            manage={manage}
+            textId={textChannel.id}
+            tab={tab}
+            controls={cinema ? undefined : controls}
+          />
+          <Splitter
+            label="调整侧栏宽度"
+            className="sideSplit"
+            width={sideWidth}
+            min={240}
+            max={(box) => Math.min(400, box.width * 0.42)}
+            box={(handle) => handle.closest('.app')}
+            set={setSideWidth}
+          />
+        </>
+      )}
+      <section className="mainPane">
+        <ServerCountdown session={session} />
         {streamQuality && (
           <div className="streamQuality" role="status" data-limited={streamQuality.reason !== 'none'}>
             <Radio />
-            <b>我的直播 · {streamQuality.current.height}p{streamQuality.current.fps}</b>
+            <b>
+              我的直播 · {streamQuality.current.height}p{streamQuality.current.fps}
+            </b>
             <span>
-              {{ none: '正常', bandwidth: '网络受限', cpu: 'CPU 受限', other: '帧率受限' }[streamQuality.reason]}
+              {
+                { none: '正常', bandwidth: '网络受限', cpu: 'CPU 受限', other: '帧率受限' }[
+                  streamQuality.reason
+                ]
+              }
             </span>
             {streamQuality.warning && (
               <strong>
-                {streamQuality.reason === 'cpu'
-                  ? 'CPU 负载过高，直播可能卡顿'
-                  : '网络不足，直播可能卡顿'}
+                {streamQuality.reason === 'cpu' ? 'CPU 负载过高，直播可能卡顿' : '网络不足，直播可能卡顿'}
               </strong>
             )}
           </div>
         )}
         {tab === 'voice' ? (
-          <Stage session={session} edit={setExpand} select={watch} settings={() => configure('audio')} />
+          <Stage
+            session={session}
+            edit={setExpand}
+            select={watch}
+            settings={() => configure('audio')}
+            controls={cinema ? controls : undefined}
+          />
         ) : tab === 'chat' ? (
-          <div className="chatPane">
+          <div
+            className="chatPane"
+            style={pinWidth ? ({ '--pin-w': pinWidth + 'px' } as CSSProperties) : undefined}
+          >
             {inVoice && v.watching && (
               <div className="pinnedStream">
                 <Player v={v} />
@@ -414,6 +525,17 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                   </button>
                 </div>
               </div>
+            )}
+            {inVoice && v.watching && (
+              <Splitter
+                label="调整直播和聊天的宽度"
+                className="pinSplit"
+                width={pinWidth}
+                min={300}
+                max={(box) => box.width - 320}
+                box={(handle) => handle.closest('.chatPane')}
+                set={setPinWidth}
+              />
             )}
             <Chat key={textChannel.id} session={session} channel={textChannel} />
           </div>
@@ -522,7 +644,12 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                 <button
                   title="下载"
                   disabled={!!progress || !storage}
-                  onClick={() => void job((s) => download(api, f, update, s, () => session.beginTransfer()), '下载操作已完成')}
+                  onClick={() =>
+                    void job(
+                      (s) => download(api, f, update, s, () => session.beginTransfer()),
+                      '下载操作已完成',
+                    )
+                  }
                 >
                   <ArrowDownToLine />
                 </button>
@@ -545,86 +672,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             </button>
           </div>
         )}
-        <footer>
-          {inVoice ? (
-            <div className="dock">
-              <button
-                className={'call ' + (mic ? '' : 'muted')}
-                aria-label={micLabel}
-                title={micLabel}
-                data-tip={micLabel}
-                disabled={v.ptt || v.listenOnly}
-                onClick={() => v.toggleMic()}
-              >
-                {mic ? <Mic /> : <MicOff />}
-                {v.ptt && !v.listenOnly && <small>{keyName(session.keys.bindings.talk)}</small>}
-              </button>
-              <button
-                className={'call ' + (v.deaf ? 'muted' : '')}
-                aria-label={deafLabel}
-                title={deafLabel}
-                data-tip={deafLabel}
-                onClick={() => v.deafen()}
-              >
-                {v.deaf ? <HeadphoneOff /> : <Headphones />}
-              </button>
-              <button
-                className="call"
-                title="声音板"
-                data-tip="声音板"
-                aria-label="声音板"
-                onClick={() => setDialog('board')}
-              >
-                <Music2 />
-              </button>
-              {v.listenOnly ? (
-                <span className="listenBadge">仅收听</span>
-              ) : (
-                <>
-                  <button
-                    className={'call' + (v.camera ? ' recording' : '')}
-                    aria-pressed={v.camera}
-                    aria-label={v.camera ? '关闭摄像头' : '开启摄像头'}
-                    data-tip={v.camera ? '关闭摄像头' : v.sharing ? '请先停止屏幕共享' : '开启摄像头'}
-                    title={v.camera ? '关闭摄像头' : '开启摄像头'}
-                    disabled={cameraBusy || (v.sharing && !v.camera)}
-                    onClick={() => void camera()}
-                  >
-                    <Video />
-                  </button>
-                  <button
-                    className={'sendScreen ' + (v.sharing && !v.camera ? 'stop' : '')}
-                    disabled={cameraBusy || v.camera}
-                    title={v.camera ? '请先关闭摄像头' : v.sharing ? '停止共享' : '共享画面'}
-                    onClick={() => (v.sharing ? void v.stopShare() : showShare())}
-                  >
-                    {v.sharing && !v.camera ? <Square /> : <MonitorUp />}
-                    <span>{v.sharing && !v.camera ? '停止共享' : '共享画面'}</span>
-                  </button>
-                </>
-              )}
-              <span className="vertical" />
-              <button
-                className="hang"
-                aria-label="离开频道"
-                data-tip="离开频道"
-                title="离开频道"
-                onClick={() => void session.move('')}
-              >
-                <PhoneOff />
-              </button>
-            </div>
-          ) : (
-            <button
-              className="joinVoice"
-              disabled={session.switching}
-              onClick={() => void choose(session.channels.find((c) => c.id === 'lobby')!)}
-            >
-              <Phone />
-              {session.switching ? '正在切换语音…' : '加入小队大厅'}
-            </button>
-          )}
-        </footer>
+        {!side && !cinema && <footer>{controls}</footer>}
       </section>
       {expand && (
         <MemberPanel
@@ -687,11 +735,11 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               <select aria-label="声音来源" value={pid} onChange={(e) => setPid(+e.target.value)}>
                 <option value={-1}>系统声音，排除 SquadHub</option>
                 <optgroup label="高级 · 只录所选游戏">
-                {sources.map(([id, name]) => (
-                  <option key={id + name} value={id}>
-                    {name} · {id}
-                  </option>
-                ))}
+                  {sources.map(([id, name]) => (
+                    <option key={id + name} value={id}>
+                      {name} · {id}
+                    </option>
+                  ))}
                 </optgroup>
               </select>
             </label>
@@ -699,9 +747,11 @@ function Hub({ session, leave, forget, notice }: HubProps) {
           <p>
             {!sound
               ? '只共享画面，不采集应用声音。'
-              : pid === -1 ? '会分享其他应用和通知的声音。只想分享游戏时，请在高级选项中选择游戏窗口。' : pid
-                ? '将通过 WASAPI 采集所选应用及子进程声音。下一步请选择相同游戏的画面。'
-                : '在系统弹窗中选择游戏窗口并勾选分享音频。若系统不支持，将只共享画面。'}
+              : pid === -1
+                ? '会分享其他应用和通知的声音。只想分享游戏时，请在高级选项中选择游戏窗口。'
+                : pid
+                  ? '将通过 WASAPI 采集所选应用及子进程声音。下一步请选择相同游戏的画面。'
+                  : '在系统弹窗中选择游戏窗口并勾选分享音频。若系统不支持，将只共享画面。'}
           </p>
           <button
             className="primary full"
@@ -741,13 +791,10 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               setOffline(undefined)
               if (peers.has(to)) send(offline)
               else
-                void job(
-                  async (s) => {
-                    await session.beginTransfer()
-                    await api.upload(offline, to, update, s, () => !session.online || peers.has(to))
-                  },
-                  '离线文件已送达服务器',
-                )
+                void job(async (s) => {
+                  await session.beginTransfer()
+                  await api.upload(offline, to, update, s, () => !session.online || peers.has(to))
+                }, '离线文件已送达服务器')
             }}
           >
             {peers.has(to) ? '改用直传' : '确认离线投递'}

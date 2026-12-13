@@ -1,7 +1,9 @@
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, type ReactNode } from 'react'
 import { Track, ConnectionState } from 'livekit-client'
 import {
   ChevronDown,
+  ChevronUp,
+  Minimize,
   Hash,
   LockKeyhole,
   Plus,
@@ -32,6 +34,7 @@ import { ClientUpdate } from './updates'
 export function Player({ v }: { v: Voice }) {
   const video = useRef<HTMLVideoElement>(null),
     track = v.video
+  const stage = useRef<HTMLDivElement>(null)
   const [stats, setStats] = useState('')
   useEffect(() => {
     const el = video.current
@@ -42,8 +45,7 @@ export function Player({ v }: { v: Voice }) {
     const timer = setInterval(() => {
       const now = performance.now(),
         f = el.getVideoPlaybackQuality?.().totalVideoFrames
-      const fps =
-        last && f >= frames ? ' · ' + Math.round(((f - frames) * 1000) / (now - last)) + ' FPS' : ''
+      const fps = last && f >= frames ? ' · ' + Math.round(((f - frames) * 1000) / (now - last)) + ' FPS' : ''
       frames = f
       last = now
       const rate = track.currentBitrate
@@ -62,16 +64,23 @@ export function Player({ v }: { v: Voice }) {
       setStats('')
     }
   }, [track])
+  const [full, setFull] = useState(false)
+  useEffect(() => {
+    const sync = () => setFull(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
+  // Fullscreen the whole viewing area so the controls and strip come along.
+  const fullscreen = () => {
+    if (document.fullscreenElement) return void document.exitFullscreen().catch(() => {})
+    const el = video.current ?? stage.current
+    const area = (el?.closest('.floor') ?? stage.current) as HTMLElement | null
+    void area?.requestFullscreen().catch(() => void video.current?.requestFullscreen().catch(() => {}))
+  }
   return (
-    <div className="stage">
+    <div className="stage" ref={stage}>
       {track ? (
-        <video
-          ref={video}
-          autoPlay
-          playsInline
-          muted
-          onDoubleClick={() => void video.current?.requestFullscreen()}
-        />
+        <video ref={video} autoPlay playsInline muted onDoubleClick={fullscreen} />
       ) : (
         <p>{v.videoPaused ? '游戏模式已暂停后台画面，返回窗口后恢复' : '正在加载画面…'}</p>
       )}
@@ -79,8 +88,8 @@ export function Player({ v }: { v: Voice }) {
         <b className="live">LIVE</b>
         {v.watching || '我的预览'}
         <span>{stats}</span>
-        <button title="全屏" onClick={() => void video.current?.requestFullscreen()}>
-          <Maximize />
+        <button title={full ? '退出全屏' : '全屏'} onClick={fullscreen}>
+          {full ? <Minimize /> : <Maximize />}
         </button>
         {v.watching && (
           <button title="关闭直播" onClick={() => v.select('')}>
@@ -103,23 +112,60 @@ export function Bars() {
     </span>
   )
 }
+const stripKey = 'squadhub.strip'
+const stripShown = () => {
+  try {
+    return localStorage.getItem(stripKey) !== '0'
+  } catch {
+    return true
+  }
+}
+
 export function Stage({
   session,
   edit,
   select,
   settings,
+  controls,
 }: {
   session: Session
   edit: (id: string) => void
   select: (id: string) => void
   settings: () => void
+  controls?: ReactNode
 }) {
   const { voice: v, profile } = session
   const self = v.room.localParticipant
   const list = [self, ...v.room.remoteParticipants.values()]
   const cinema = v.sharing || !!v.watching
+  // Visual only: controls fade when the pointer rests, the strip folds on request.
+  const [strip, setStrip] = useState(stripShown)
+  const [awake, setAwake] = useState(true)
+  const rest = useRef(0)
+  const wake = () => {
+    setAwake(true)
+    clearTimeout(rest.current)
+    rest.current = window.setTimeout(() => setAwake(false), 2600)
+  }
+  useEffect(() => {
+    if (cinema) wake()
+    return () => clearTimeout(rest.current)
+  }, [cinema])
+  const fold = () => {
+    const next = !strip
+    setStrip(next)
+    try {
+      localStorage.setItem(stripKey, next ? '1' : '0')
+    } catch {}
+  }
   return (
-    <div className={'floor ' + (cinema ? 'cinema' : '')}>
+    <div
+      className={
+        'floor ' + (cinema ? 'cinema ' + (strip ? '' : 'stripHidden ') + (awake ? 'awake' : '') : '')
+      }
+      onPointerMove={cinema ? wake : undefined}
+      onPointerDown={cinema ? wake : undefined}
+    >
       {cinema && <Player v={v} />}
       <div className="gallery" data-size={list.length}>
         {list.map((p, i) => {
@@ -152,6 +198,9 @@ export function Stage({
                 <b>{name}</b>
                 {!p.isMicrophoneEnabled && <MicOff />}
               </div>
+              <span className="tileSignal" aria-hidden>
+                <SignalBars session={session} id={name} />
+              </span>
               {sharing ? (
                 <span className="live">
                   <Radio />
@@ -164,6 +213,19 @@ export function Stage({
           )
         })}
       </div>
+      {cinema && (
+        <button
+          className="stripToggle"
+          aria-expanded={strip}
+          aria-label={strip ? '收起队友栏' : '展开队友栏'}
+          title={strip ? '收起队友栏' : '展开队友栏'}
+          onClick={fold}
+        >
+          {strip ? <ChevronDown /> : <ChevronUp />}
+          {!strip && <span>队友 · {list.length}</span>}
+        </button>
+      )}
+      {cinema && controls && <footer className="streamDock">{controls}</footer>}
       {!cinema && list.length === 1 && <div className="soloText">等队友加入后，就能一起开黑了</div>}
     </div>
   )
@@ -178,6 +240,7 @@ type RosterProps = {
   manage: (e: Editor) => void
   tab: string
   textId: string
+  controls?: ReactNode
 }
 const grades = {
   excellent: [3, '优秀'],
@@ -198,12 +261,26 @@ function SignalBars({ session, id, detail = false }: { session: Session; id: str
           <i key={i} className={i < level ? 'filled' : ''} />
         ))}
       </span>
-      {detail && <span>{source}连接{grade} · 到服务器{path}</span>}
+      {detail && (
+        <span>
+          {source}连接{grade} · 到服务器{path}
+        </span>
+      )}
     </span>
   )
 }
 
-export function Roster({ session, watch, edit, settings, choose, manage, tab, textId }: RosterProps) {
+export function Roster({
+  session,
+  watch,
+  edit,
+  settings,
+  choose,
+  manage,
+  tab,
+  textId,
+  controls,
+}: RosterProps) {
   const { profile, voice: v } = session
   const peers = v.room.remoteParticipants
   const all = session.bus.remoteParticipants
@@ -298,18 +375,25 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
                     <b>{c.name}</b>
                     {c.private && <LockKeyhole className="privateMark" />}
                     {c.listenOnly && <Headphones className="privateMark" />}
-                    {session.mentioned(c) ? <span className="mentionBadge" title="有人提到了你">@</span>
-                      : unread && <i title="有未读消息" />}
+                    {session.mentioned(c) ? (
+                      <span className="mentionBadge" title="有人提到了你">
+                        @
+                      </span>
+                    ) : (
+                      unread && <i title="有未读消息" />
+                    )}
                   </button>
-                  {(profile.owner || profile.roles?.admin) && !c.listenOnly && !['lobby', 'general'].includes(c.id) && (
-                    <button
-                      className="icon editChannel"
-                      title={'编辑频道 ' + c.name}
-                      onClick={() => manage({ kind, channel: c })}
-                    >
-                      <Pencil />
-                    </button>
-                  )}
+                  {(profile.owner || profile.roles?.admin) &&
+                    !c.listenOnly &&
+                    !['lobby', 'general'].includes(c.id) && (
+                      <button
+                        className="icon editChannel"
+                        title={'编辑频道 ' + c.name}
+                        onClick={() => manage({ kind, channel: c })}
+                      >
+                        <Pencil />
+                      </button>
+                    )}
                 </div>
                 {voice && online.filter((n) => location(n) === c.id).map(person)}
               </div>
@@ -369,51 +453,55 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
           有新版本，点击刷新
         </button>
       )}
-      <div className="connection">
-        <div>
-          <SignalBars session={session} id={profile.user} />
-          <strong>
-            {session.switching
-              ? '正在切换语音'
-              : connected
-                ? '语音已连接'
-                : session.voiceId
-                  ? '正在重连'
-                  : '未连接语音'}
-          </strong>
-          <small>{session.connection(profile.user).path}</small>
+      <footer className="console">
+        <div className="connection">
+          <div>
+            <SignalBars session={session} id={profile.user} />
+            <strong>
+              {session.switching
+                ? '正在切换语音'
+                : connected
+                  ? '语音已连接'
+                  : session.voiceId
+                    ? '正在重连'
+                    : '未连接语音'}
+            </strong>
+            <small>{session.connection(profile.user).path}</small>
+            <em className="host">{new URL(session.api.base).hostname}</em>
+          </div>
+          <span>
+            {session.current?.name || '选择语音频道加入'}
+            {v.listenOnly
+              ? ' · 仅收听'
+              : v.camera
+                ? ' · 摄像头'
+                : v.sharing
+                  ? ' · 正在共享'
+                  : v.ptt
+                    ? ' · ' + keyName(session.keys.bindings.talk)
+                    : ''}
+          </span>
+          <button className="icon" aria-label="快捷键" title="快捷键" onClick={() => settings('keys')}>
+            <Keyboard />
+          </button>
         </div>
-        <span>
-          {session.current?.name || '选择语音频道加入'}
-          {v.listenOnly
-            ? ' · 仅收听'
-            : v.camera
-              ? ' · 摄像头'
-              : v.sharing
-                ? ' · 正在共享'
-                : v.ptt
-                  ? ' · ' + keyName(session.keys.bindings.talk)
-                  : ''}
-        </span>
-        <button className="icon" aria-label="快捷键" title="快捷键" onClick={() => settings('keys')}>
-          <Keyboard />
-        </button>
-      </div>
-      <div className="me">
-        <Avatar index={profile.members.indexOf(profile.user)} online={session.online} />
-        <div>
-          <b>{profile.user}</b>
-          <small>{self.isMicrophoneEnabled ? '麦克风已开启' : '麦克风已静音'}</small>
+        {controls}
+        <div className="me">
+          <Avatar index={profile.members.indexOf(profile.user)} online={session.online} />
+          <div>
+            <b>{profile.user}</b>
+            <small>{self.isMicrophoneEnabled ? '麦克风已开启' : '麦克风已静音'}</small>
+          </div>
+          <button
+            className="icon gear"
+            title="用户设置"
+            aria-label="用户设置"
+            onClick={() => settings('audio')}
+          >
+            <Settings />
+          </button>
         </div>
-        <button
-          className="icon gear"
-          title="用户设置"
-          aria-label="用户设置"
-          onClick={() => settings('audio')}
-        >
-          <Settings />
-        </button>
-      </div>
+      </footer>
     </aside>
   )
 }

@@ -1,0 +1,1073 @@
+/* =====================================================================
+   Shell v2 · stage-first desktop layout
+   One top bar across the window, a sidebar that ends in a voice console,
+   and a stage that runs edge to edge. Loaded after every other sheet.
+   ===================================================================== */
+
+.app {
+  --side-w: clamp(248px, 20vw, 288px);
+  --bar-h: 48px;
+  --gap: 10px;
+  display: grid;
+  grid-template-columns: var(--side-w) minmax(0, 1fr);
+  grid-template-rows: var(--bar-h) minmax(0, 1fr);
+  grid-template-areas:
+    'top top'
+    'side main';
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg-side);
+}
+.app:not(.withSide) {
+  grid-template-areas:
+    'top top'
+    'main main';
+}
+.app > header {
+  grid-area: top;
+}
+.app > .roster {
+  grid-area: side;
+}
+.app > .mainPane {
+  grid-area: main;
+}
+
+/* ---------- Top bar ---------- */
+.app > header {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: var(--side-w) minmax(0, 1fr);
+  align-items: stretch;
+  height: var(--bar-h);
+  padding: 0;
+  gap: 0;
+  background: var(--bg-side);
+  border-bottom: 1px solid var(--line);
+}
+.app:not(.withSide) > header {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.app > header .bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 10px 0 8px;
+}
+.app > header h2 {
+  min-width: 0;
+  font-size: var(--fs-m);
+  gap: 8px;
+}
+.app > header h2 svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.app > header .icon {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-m);
+}
+.app > header .icon .lucide {
+  width: 17px;
+  height: 17px;
+}
+.app > header .vertical {
+  height: 16px;
+}
+.app > header .onlineCount {
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Brand and view switch live in the bar, above the sidebar */
+.app .rail {
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+  height: 100%;
+  min-width: 0;
+  gap: 12px;
+  padding: 0 10px 0 14px;
+  border-right: 1px solid var(--line);
+}
+.app:not(.withSide) .rail {
+  border-right: 0;
+  padding-right: 4px;
+}
+.rail .brandMark {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+.rail .modes {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.app:not(.withSide) .rail .modes {
+  flex: none;
+}
+.rail .modes button {
+  flex: 1;
+  width: auto;
+  height: 28px;
+  min-width: 0;
+  padding: 0 10px;
+  margin: 0;
+  gap: 6px;
+  border-radius: calc(var(--r-m) - 2px);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+.rail .modes button::before {
+  display: none;
+}
+.rail .modes button .lucide {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.rail .modes button:hover,
+.rail .modes .hubMark:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.rail .modes button[aria-current] {
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    0 1px 2px rgb(0 0 0 / 0.25);
+}
+.rail .modes button i {
+  top: 4px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 0 2px var(--bg-inset);
+}
+
+/* ---------- Sidebar ---------- */
+.app > .roster {
+  position: relative;
+  z-index: 2;
+  width: auto;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--bg-side);
+  overflow: visible;
+}
+:root:not([data-theme='nebula']) .roster .banner {
+  display: none;
+}
+.app > .roster .people {
+  padding-top: 8px;
+}
+
+/* Voice console: status, controls and you, in one card */
+.console {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  place-items: stretch;
+  padding: 0;
+  margin: 6px 8px 8px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  box-shadow:
+    inset 0 1px 0 var(--edge),
+    var(--shadow-1);
+}
+.console .connection {
+  margin: 0;
+  padding: 10px 44px 8px 12px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.console .connection > div {
+  gap: 7px;
+  min-width: 0;
+}
+.console .connection > div strong {
+  white-space: nowrap;
+}
+.console .connection > div small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.console .connection .host {
+  margin-left: auto;
+  font: var(--fw-regular) 10px / 1 var(--font-mono);
+  font-style: normal;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 96px;
+}
+.console .connection .icon {
+  top: 8px;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+}
+.console .me {
+  margin: 0;
+  padding: 8px 8px 8px 10px;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.console .me .avatar {
+  width: 30px;
+}
+.console .joinVoice {
+  margin: 2px 10px 10px;
+  width: auto;
+  justify-content: center;
+}
+
+.console .dock {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin: 2px 10px 10px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.console .dock .vertical {
+  display: none;
+}
+.console .dock button {
+  width: auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0;
+  border-radius: var(--r-m);
+  font-size: var(--fs-xs);
+}
+.console .dock .lucide {
+  width: 17px;
+  height: 17px;
+}
+.console .dock .call {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.console .dock .call:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.console .dock .call.muted {
+  background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 22%, transparent);
+}
+.console .dock .call.recording {
+  background: var(--ok-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 28%, transparent);
+}
+.console .dock .hang {
+  grid-column: 5;
+  grid-row: 1;
+  min-width: 0;
+}
+.console .dock .sendScreen,
+.console .dock .listenBadge {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  gap: 8px;
+  height: 36px;
+  font-size: var(--fs-s);
+}
+.console .dock .listenBadge {
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-m);
+  background: var(--accent-soft);
+}
+.console .call small {
+  bottom: -5px;
+  right: -2px;
+}
+.console [data-tip]::after {
+  bottom: calc(100% + 8px);
+}
+.console .dock .hang[data-tip]::after {
+  right: 0;
+}
+
+/* ---------- Main pane ---------- */
+.app > .mainPane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-main);
+}
+.app.withSide > .mainPane {
+  border-top-left-radius: 0;
+}
+
+/* Controls only land here when the sidebar is closed */
+.app > .mainPane > footer {
+  padding: 8px 12px 12px;
+}
+.app[data-view='voice'] > .mainPane > footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 14px;
+  z-index: 2;
+  padding: 0;
+  pointer-events: none;
+}
+.app[data-view='voice'] > .mainPane > footer > * {
+  pointer-events: auto;
+}
+.app[data-view='voice'] > .mainPane > footer .dock {
+  background: color-mix(in srgb, var(--bg-overlay) 78%, transparent);
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  border-color: var(--line-strong);
+  box-shadow:
+    inset 0 1px 0 var(--edge),
+    var(--shadow-pop);
+}
+.app[data-view='voice']:not(.withSide) .floor:not(.cinema) {
+  padding-bottom: 76px;
+}
+
+/* ---------- Stage ---------- */
+.app .floor {
+  align-items: stretch;
+  justify-content: stretch;
+  gap: var(--gap);
+  padding: var(--gap);
+}
+.app .gallery {
+  --cols: 2;
+  --rows: 2;
+  --min-ar: 1;
+  --max-ar: 1.9;
+  flex: 1;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  max-width: none;
+  aspect-ratio: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: var(--gap);
+  container-type: size;
+}
+.app .gallery[data-size='1'] {
+  --cols: 1;
+  --rows: 1;
+  --min-ar: 1.5;
+}
+.app .gallery[data-size='2'] {
+  --cols: 2;
+  --rows: 1;
+  --min-ar: 0.95;
+}
+.app .gallery:is([data-size='5'], [data-size='6']) {
+  --cols: 3;
+}
+.app .gallery:is([data-size='7'], [data-size='8']) {
+  --cols: 4;
+}
+.app .gallery .tile {
+  --cw: calc((100cqw - (var(--cols) - 1) * var(--gap)) / var(--cols));
+  --rh: calc((100cqh - (var(--rows) - 1) * var(--gap)) / var(--rows));
+  --size: min(40cqh, 28cqw, 184px);
+  flex: none;
+  width: min(var(--cw), var(--rh) * var(--max-ar));
+  height: min(var(--rh), var(--cw) / var(--min-ar));
+  left: 0 !important;
+  border-radius: var(--r-xl);
+}
+.app .gallery[data-size='1'] .tile {
+  --size: min(42cqh, 24cqw, 208px);
+  max-width: 1120px;
+  max-height: 700px;
+}
+.app .floor:not(.cinema) .soloText {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  text-align: center;
+}
+.tileSignal {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  opacity: 0.85;
+}
+.tileSignal .signalBars {
+  height: 12px;
+}
+.tile .tileAction {
+  top: 9px;
+  right: 9px;
+}
+.app .gallery .nameplate {
+  left: 10px;
+  bottom: 10px;
+}
+
+/* Cinema: the stream takes the stage, people become a strip */
+.app .floor.cinema {
+  padding: var(--gap);
+  gap: var(--gap);
+}
+.app .cinema .stage {
+  flex: 1;
+  border-radius: var(--r-l);
+  background: #000;
+  border: 1px solid var(--line);
+}
+.app .floor.cinema {
+  --strip-h: clamp(72px, 11vh, 104px);
+}
+.app .cinema .gallery {
+  flex: none;
+  height: var(--strip-h);
+  container-type: normal;
+  flex-wrap: nowrap;
+  justify-content: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.app .cinema .gallery .tile {
+  --size: min(52cqh, 40cqw);
+  flex: 0 0 auto;
+  width: clamp(120px, 12vw, 168px);
+  height: 100%;
+  max-width: none;
+  border-radius: var(--r-l);
+}
+.app .cinema .tileSignal {
+  top: 7px;
+  left: 8px;
+}
+.app .cinema .tileSignal .signalBars {
+  height: 10px;
+}
+
+/* Overlay on the stream: always readable, never in the way */
+.app .stage .overlay {
+  padding: 12px 12px 36px 14px;
+}
+
+/* ---------- Narrow windows ---------- */
+@media (max-width: 900px) {
+  .app {
+    --side-w: 236px;
+    --gap: 8px;
+  }
+  .rail .modes button {
+    padding: 0 6px;
+  }
+  .app > header .onlineCount {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .app {
+    --bar-h: 46px;
+  }
+  .app,
+  .app:not(.withSide) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'top'
+      'main';
+  }
+  .app > header,
+  .app:not(.withSide) > header {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .app .rail {
+    padding: 0 6px 0 10px;
+    gap: 8px;
+    border-right: 0;
+  }
+  .rail .brandMark {
+    display: none;
+  }
+  .rail .modes {
+    flex: none;
+  }
+  .rail .modes button {
+    width: 34px;
+    flex: none;
+    padding: 0;
+  }
+  .rail .modes button span {
+    display: none;
+  }
+  .app > .roster {
+    position: fixed;
+    z-index: 6;
+    top: var(--bar-h);
+    left: 0;
+    bottom: 0;
+    width: min(288px, 84vw);
+    box-shadow: var(--shadow-pop);
+  }
+  .curtain {
+    position: fixed;
+    top: var(--bar-h);
+    z-index: 5;
+  }
+  .app .gallery,
+  .app .gallery:is([data-size='5'], [data-size='6'], [data-size='7'], [data-size='8']) {
+    --cols: 2;
+    --rows: 4;
+    --min-ar: 0.8;
+  }
+  .app .gallery:is([data-size='3'], [data-size='4']) {
+    --rows: 2;
+  }
+  .app .gallery[data-size='1'] {
+    --cols: 1;
+    --rows: 1;
+    --min-ar: 0.8;
+  }
+  .app .gallery[data-size='2'] {
+    --cols: 1;
+    --rows: 2;
+    --min-ar: 1.2;
+  }
+}
+
+/* ---------- Settings: two panes ---------- */
+.modal:has(.settingsPage) {
+  width: min(820px, calc(100vw - 32px));
+  overflow: hidden;
+}
+.modal:has(.settingsPage) > section {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    'nav head'
+    'nav page';
+  height: min(660px, calc(100dvh - 48px));
+  padding: 0;
+}
+.modal:has(.settingsPage) .modalHead {
+  grid-area: head;
+  margin: 0;
+  padding: 18px 16px 12px 26px;
+}
+.modal:has(.settingsPage) .navTabs {
+  grid-area: nav;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+  margin: 0;
+  padding: 58px 10px 16px;
+  background: var(--bg-side);
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+}
+.modal:has(.settingsPage) .navTabs button {
+  flex: none;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-m);
+  color: var(--text-2);
+  background: transparent;
+  box-shadow: none;
+}
+.modal:has(.settingsPage) .navTabs button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.modal:has(.settingsPage) .navTabs button[aria-pressed='true'] {
+  background: var(--bg-active);
+  color: var(--text);
+  box-shadow: none;
+}
+.modal:has(.settingsPage) .settingsPage {
+  grid-area: page;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 26px 26px;
+}
+@media (max-width: 640px) {
+  .modal:has(.settingsPage) > section {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      'head'
+      'nav'
+      'page';
+  }
+  .modal:has(.settingsPage) .navTabs {
+    flex-direction: row;
+    padding: 0 16px 10px;
+    background: none;
+    border-right: 0;
+  }
+  .modal:has(.settingsPage) .navTabs button {
+    flex: 1;
+    justify-content: center;
+  }
+  .modal:has(.settingsPage) .settingsPage {
+    padding: 4px 16px 18px;
+  }
+}
+
+/* Watching while chatting: give the stream the larger share */
+.app .pinnedStream {
+  width: clamp(300px, var(--pin-w, 62%), calc(100% - 320px));
+  padding: var(--gap);
+  background: var(--bg-app);
+}
+.app .pinnedStream .stage {
+  border-radius: var(--r-l);
+  background: #000;
+}
+
+/* ---------- Sign-in: one split card ---------- */
+.authShell {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 400px);
+  width: min(820px, 100%);
+  border-radius: var(--r-xl);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-overlay);
+  box-shadow:
+    inset 0 1px 0 var(--edge),
+    var(--shadow-pop);
+  overflow: hidden;
+  animation: rise var(--dur-3) var(--ease-out);
+}
+.authShell .auth {
+  width: auto;
+  align-self: center;
+  padding: 40px 36px 28px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  animation: none;
+}
+.authShowcase {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 32px;
+  padding: 34px 32px 30px;
+  background:
+    radial-gradient(90% 70% at 15% 10%, color-mix(in srgb, var(--ok) 9%, transparent), transparent 65%),
+    var(--bg-side);
+  border-right: 1px solid var(--line);
+}
+.showRoom {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.showTile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.08;
+  border-radius: var(--r-l);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--edge);
+}
+.showTile .avatar {
+  width: 52%;
+}
+.showTile i {
+  position: absolute;
+  left: 9px;
+  bottom: 9px;
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.showTile.talking {
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ok) 35%, transparent),
+    0 0 28px var(--ok-soft);
+}
+.showTile.talking .avatar {
+  box-shadow:
+    0 0 0 3px var(--bg-raised),
+    0 0 0 5px var(--ok);
+}
+.showTile.talking i {
+  background: var(--ok);
+}
+.showCopy b {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: var(--fw-semi);
+  letter-spacing: -0.02em;
+}
+.showCopy p {
+  margin: 6px 0 16px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+}
+.showCopy ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.showCopy li {
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+}
+@media (max-width: 760px) {
+  .authShell {
+    grid-template-columns: minmax(0, 1fr);
+    width: min(420px, 100%);
+  }
+  .authShowcase {
+    display: none;
+  }
+}
+
+/* ---------- Controls over the stream ---------- */
+.app .floor.cinema {
+  position: relative;
+}
+.streamDock {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: calc(var(--gap) * 2 + var(--strip-h) + 12px);
+  display: block;
+  padding: 0;
+  transform: translateX(-50%);
+  transition:
+    opacity var(--dur-3) var(--ease),
+    transform var(--dur-3) var(--ease),
+    bottom var(--dur-3) var(--ease);
+}
+.floor.stripHidden .streamDock {
+  bottom: calc(var(--gap) + 16px);
+}
+.streamDock .dock {
+  background: color-mix(in srgb, var(--bg-overlay) 70%, transparent);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  border-color: color-mix(in srgb, var(--text) 14%, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--edge),
+    0 12px 40px rgb(0 0 0 / 0.45);
+}
+.streamDock .dock .call {
+  color: color-mix(in srgb, var(--text) 86%, transparent);
+}
+/* Rest the pointer and the chrome steps aside; move it and everything returns */
+.floor.cinema:not(.awake) .streamDock:not(:hover, :focus-within) {
+  opacity: 0;
+  transform: translate(-50%, 8px);
+}
+.app .floor.cinema:not(.awake) .stage .overlay:not(:focus-within) {
+  opacity: 0;
+}
+.floor.cinema:not(.awake) .stage {
+  cursor: none;
+}
+
+/* The strip stays until someone folds it */
+.stripToggle {
+  position: absolute;
+  z-index: 3;
+  right: calc(var(--gap) + 4px);
+  bottom: calc(var(--gap) + var(--strip-h) / 2 - 15px);
+  height: 30px;
+  min-width: 30px;
+  padding: 0 7px;
+  gap: 6px;
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+.stripToggle .lucide {
+  width: 16px;
+  height: 16px;
+}
+.floor.stripHidden .gallery {
+  display: none;
+}
+.floor.stripHidden .stripToggle {
+  bottom: calc(var(--gap) + 16px);
+  right: calc(var(--gap) + 16px);
+  padding: 0 12px 0 9px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg-overlay) 70%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-color: color-mix(in srgb, var(--text) 14%, transparent);
+  transition: opacity var(--dur-3) var(--ease);
+}
+.floor.stripHidden:not(.awake) .stripToggle:not(:hover, :focus-visible) {
+  opacity: 0.45;
+}
+
+/* Fullscreen takes the whole viewing area, controls included */
+.floor:fullscreen {
+  padding: 10px;
+  background: #000;
+}
+.floor:fullscreen .stage {
+  border: 0;
+  border-radius: var(--r-m);
+}
+.stage:fullscreen {
+  border: 0;
+  border-radius: 0;
+}
+
+/* ---------- Drag to resize ---------- */
+.app {
+  position: relative;
+}
+.splitter {
+  position: relative;
+  z-index: 4;
+  flex: none;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.splitter::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: transparent;
+  transition: background-color var(--dur-2) var(--ease);
+}
+.splitter:hover::after,
+.splitter:focus-visible::after,
+.splitter:active::after {
+  width: 2px;
+  left: 3.5px;
+  background: var(--focus);
+  transition-delay: 0.08s;
+}
+.sideSplit {
+  position: absolute;
+  top: var(--bar-h);
+  bottom: 0;
+  left: calc(var(--side-w) - 5px);
+}
+.pinSplit {
+  margin: 0 -4.5px;
+  align-self: stretch;
+}
+html.resizing,
+html.resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+html.resizing .app * {
+  transition: none !important;
+}
+@container (max-width: 720px) {
+  .pinSplit {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .sideSplit {
+    display: none;
+  }
+}
+
+/* ================= Theme accents on the new shell ================= */
+/* The view switch follows each theme the way the old rail did */
+:root[data-theme='tactical'] .rail .modes button[aria-current] {
+  color: var(--accent);
+}
+:root[data-theme='darkroom'] .rail .modes button[aria-current] {
+  color: var(--accent-text);
+}
+:root[data-theme='signal'] .rail .modes button[aria-current] {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+:root[data-theme='atelier'] .rail .modes button[aria-current] {
+  background: var(--bg-raised);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    var(--shadow-1);
+}
+:root[data-theme='nebula'] .rail .modes button {
+  background: transparent;
+  border-radius: calc(var(--r-m) - 2px);
+}
+:root[data-theme='nebula'] .rail .modes button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+:root[data-theme='nebula'] .rail .modes button[aria-current] {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* Console dock sits inside a card, so it drops each theme's floating-dock chrome */
+:root[data-theme] .console .dock {
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+:root[data-theme='tactical'] .console {
+  background: linear-gradient(180deg, #20201e, #191918);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.07),
+    inset 0 -1px 0 rgb(0 0 0 / 0.5),
+    var(--shadow-1);
+}
+:root[data-theme='tactical'] .console .dock .call {
+  background: var(--bg-inset);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.04),
+    0 1px 0 rgb(0 0 0 / 0.6);
+}
+:root[data-theme='tactical'] .console .dock .call.muted {
+  background: var(--danger-soft);
+}
+:root[data-theme='tactical'] .streamDock .dock {
+  background: linear-gradient(180deg, rgb(32 32 30 / 0.86), rgb(25 25 24 / 0.86));
+}
+:root[data-theme='signal'] .console {
+  border-radius: var(--r-s);
+  border-style: dashed;
+}
+:root[data-theme='atelier'] .console {
+  box-shadow: var(--shadow-2);
+}
+:root[data-theme='atelier'] .streamDock .dock {
+  background: rgb(255 255 255 / 0.82);
+}
+
+/* Tactical keeps its LED in the corner, so the signal bars step right */
+:root[data-theme='tactical'] .tileSignal {
+  left: 26px;
+}
+:root[data-theme='tactical'] .cinema .tileSignal {
+  left: 20px;
+}
+:root[data-theme='tactical'] .cinema .tile::before {
+  top: 9px;
+  left: 9px;
+}
+
+/* Sign-in card per theme */
+:root[data-theme='signal'] .auth::before {
+  display: none;
+}
+:root[data-theme='signal'] .authShell {
+  border-radius: var(--r-s);
+}
+:root[data-theme='signal'] .authShell::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: -1px;
+  left: -1px;
+  width: 22px;
+  height: 22px;
+  border-top: 2px solid var(--accent);
+  border-left: 2px solid var(--accent);
+}
+:root[data-theme='signal'] .showTile {
+  border-radius: var(--r-s);
+}
+:root[data-theme='atelier'] .showCopy b {
+  font-weight: var(--fw-regular);
+  font-size: 28px;
+}
+:root[data-theme='atelier'] .authShowcase {
+  background:
+    radial-gradient(90% 70% at 15% 10%, rgb(63 138 100 / 0.08), transparent 65%),
+    #f4efe7;
+}
+:root[data-theme='atelier'] .showTile {
+  background: #fff;
+}
+:root[data-theme='darkroom'] .authShowcase {
+  background:
+    radial-gradient(90% 70% at 15% 100%, rgb(227 105 63 / 0.12), transparent 65%),
+    var(--bg-side);
+}
+/* Nebula keeps the original single card between its illustrations */
+:root[data-theme='nebula'] .authShell {
+  grid-template-columns: minmax(0, 1fr);
+  width: min(400px, 100%);
+  box-shadow:
+    0 32px 90px #100e5059,
+    0 5px 18px #15134c26,
+    inset 0 1px #ffffff17;
+}
+:root[data-theme='nebula'] .authShowcase {
+  display: none;
+}
+:root[data-theme='nebula'] .authShell .auth {
+  padding: 32px 32px 24px;
+}
