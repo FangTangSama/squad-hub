@@ -11,6 +11,8 @@ mod overlay;
 #[cfg(windows)]
 mod games;
 #[cfg(windows)]
+mod game_catalog;
+#[cfg(windows)]
 mod updates;
 mod resident;
 
@@ -31,7 +33,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             audio::audio_windows, audio::start_audio, audio::stop_audio,
             login::seal_login, login::open_login, updates::windows_update, links::open_chat_link,
-            overlay::speaker_overlay, games::watch_games
+            overlay::speaker_overlay, games::watch_games, games::scan_installed_games, games::game_scan_counts
         ]);
     app
         .plugin(tauri_plugin_dialog::init())
