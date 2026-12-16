@@ -134,7 +134,7 @@ func (h *hub) saveChat(w http.ResponseWriter, r *http.Request, user string, in c
 			http.Error(w, "消息不存在", 404)
 			return
 		}
-		if user != owner && r.Method != "POST" && !(r.Method == "DELETE" && h.manager(user)) {
+		if user != owner && r.Method != "POST" && !(r.Method == "DELETE" && c.Direct == "" && h.manager(user)) {
 			http.Error(w, "无权修改这条消息", 403)
 			return
 		}
@@ -187,13 +187,21 @@ func (h *hub) saveChat(w http.ResponseWriter, r *http.Request, user string, in c
 		e = h.setMentions(tx, c, user, msgID, in.Text)
 	}
 	if e == nil {
-		_, e = tx.Exec("UPDATE channels SET changes=changes+1 WHERE id=?", c.ID)
+		if c.Direct != "" {
+			_, e = tx.Exec("UPDATE direct_dialogs SET changes=changes+1 WHERE id=?", c.ID)
+		} else {
+			_, e = tx.Exec("UPDATE channels SET changes=changes+1 WHERE id=?", c.ID)
+		}
 	}
 	if e != nil || tx.Commit() != nil {
 		fail()
 		return
 	}
-	h.channels.changed()
+	if c.Direct != "" {
+		h.channels.directChanged(c.Members...)
+	} else {
+		h.channels.changed()
+	}
 	if media != nil {
 		media.committed = true
 	}

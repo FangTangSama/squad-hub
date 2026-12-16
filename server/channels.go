@@ -24,6 +24,7 @@ type channelState struct {
 	revision       string
 	wake           chan struct{}
 	moves          map[string]voiceMove
+	direct         map[string]directVersion
 	participantSID func(string, string, string) (string, error)
 }
 
@@ -42,6 +43,7 @@ type accessRule struct {
 }
 type channel struct {
 	accessRule
+	Direct      string   `json:"direct,omitempty"`
 	ListenOnly  bool     `json:"listenOnly"`
 	ID          string   `json:"id"`
 	Kind        string   `json:"kind"`
@@ -61,6 +63,10 @@ func (h *hub) initChannels() error {
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
  access TEXT NOT NULL DEFAULT '*', version INTEGER NOT NULL DEFAULT 1,
  changes INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS direct_dialogs (
+ id TEXT PRIMARY KEY, first TEXT NOT NULL, second TEXT NOT NULL,
+ changes INTEGER NOT NULL DEFAULT 0, UNIQUE(first,second));
+ CREATE INDEX IF NOT EXISTS direct_by_second ON direct_dialogs(second);
  CREATE TABLE IF NOT EXISTS messages (
  id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, author TEXT NOT NULL,
  body TEXT NOT NULL, created INTEGER NOT NULL, edited INTEGER NOT NULL DEFAULT 0,
@@ -85,6 +91,7 @@ func (h *hub) initChannels() error {
 
 func (h *hub) channelRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/channels", h.auth(h.directory))
+	m.HandleFunc("POST /api/direct", h.auth(h.startDirect))
 	for _, pattern := range []string{"POST /api/channels", "PATCH /api/channels/{channel}", "DELETE /api/channels/{channel}"} {
 		m.HandleFunc(pattern, h.auth(h.manageChannel))
 	}
@@ -129,10 +136,30 @@ func readChannel(row interface{ Scan(...any) error }) (channel, error) {
 	return c, err
 }
 func (h *hub) allowed(c channel, user string) bool {
+	if c.Direct != "" {
+		return slices.Contains(c.Members, user)
+	}
 	return !c.Private || user == h.Owner || slices.Contains(c.Members, user)
 }
 func (h *hub) permitted(w http.ResponseWriter, r *http.Request, user, kind string) (channel, bool) {
-	c, e := readChannel(h.db.QueryRow(channelFields+" AND id=?", user, r.PathValue("channel")))
+	id := r.PathValue("channel")
+	if strings.HasPrefix(id, "dm-") {
+		if kind != "text" {
+			http.NotFound(w, r)
+			return channel{}, false
+		}
+		if !h.requestKey(r, user) {
+			http.Error(w, "成员密钥无效", 401)
+			return channel{}, false
+		}
+		c, e := readDirect(h.db.QueryRow(directFields+" AND d.id=?", user, id), user)
+		if e != nil || !h.allowed(c, user) {
+			http.NotFound(w, r)
+			return channel{}, false
+		}
+		return c, true
+	}
+	c, e := readChannel(h.db.QueryRow(channelFields+" AND id=?", user, id))
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		http.Error(w, "读取频道失败", 500)
 		return c, false
@@ -148,11 +175,12 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 	w.Header().Set("X-SquadHub-Version", serverVersion)
 	s := &h.channels
 	s.Lock()
-	if r.URL.Query().Get("since") == s.revision {
-		wake := s.wake
+	if r.URL.Query().Get("since") == s.revisionFor(user) {
+		wake, direct := s.wake, s.direct[user].wake
 		s.Unlock()
 		select {
 		case <-wake:
+		case <-direct:
 		case <-r.Context().Done():
 			return
 		case <-time.After(22 * time.Second):
@@ -198,7 +226,14 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "读取频道失败", 500)
 		return
 	}
-	result := map[string]any{"serverVersion": serverVersion, "revision": s.revision, "channels": list, "roles": h.roleView(user), "roster": h.memberNames()}
+	rows.Close()
+	directChannels, e := h.listDirect(user)
+	if e != nil {
+		http.Error(w, "读取私聊列表失败", 500)
+		return
+	}
+	list = append(list, directChannels...)
+	result := map[string]any{"serverVersion": serverVersion, "revision": s.revisionFor(user), "channels": list, "roles": h.roleView(user), "roster": h.memberNames()}
 	if m, ok := h.pendingMove(user); ok {
 		result["move"] = m
 	}
