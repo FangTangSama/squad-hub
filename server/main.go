@@ -35,10 +35,23 @@ var serverVersion = "0.5.1"
 
 const minClient = "0.4.0"
 
+const (
+	defaultMemberLimit   = 8
+	maxRegisteredMembers = 16
+)
+
+func validateMemberLimit(limit int) error {
+	if limit < defaultMemberLimit || limit > maxRegisteredMembers {
+		return fmt.Errorf("MemberLimit must be between %d and %d", defaultMemberLimit, maxRegisteredMembers)
+	}
+	return nil
+}
+
 type config struct {
 	Key, Secret, Storage, Volume string
 	Owner                        string
 	Members                      map[string]string
+	MemberLimit                  int `json:"MemberLimit,omitempty"`
 }
 type hub struct {
 	config
@@ -76,6 +89,12 @@ func exclusive(name string, data []byte) error {
 	return errors.Join(e, f.Close())
 }
 func initHub(dir, storage, members, ip string) error {
+	return initHubWithLimit(dir, storage, members, ip, defaultMemberLimit)
+}
+func initHubWithLimit(dir, storage, members, ip string, memberLimit int) error {
+	if err := validateMemberLimit(memberLimit); err != nil {
+		return err
+	}
 	ip4 := net.ParseIP(ip).To4()
 	if ip4 == nil || !(ip == "127.0.0.1" || ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127) {
 		return errors.New("use the Mac's Tailscale IPv4 or 127.0.0.1")
@@ -85,7 +104,13 @@ func initHub(dir, storage, members, ip string) error {
 		return e
 	}
 	c := config{Key: random(15), Secret: random(42), Storage: root, Volume: random(24), Members: map[string]string{}}
+	if memberLimit != defaultMemberLimit {
+		c.MemberLimit = memberLimit
+	}
 	for _, name := range strings.Split(members, ",") {
+		if len(c.Members) >= memberLimit {
+			return fmt.Errorf("registration limit is %d members", memberLimit)
+		}
 		name = strings.TrimSpace(name)
 		if name == "" || len(name) > 64 || c.Members[name] != "" || strings.ContainsAny(name, "\n\r\t") {
 			return errors.New("set distinct comma-separated names")
@@ -94,9 +119,6 @@ func initHub(dir, storage, members, ip string) error {
 			c.Owner = name
 		}
 		c.Members[name] = random(32)
-	}
-	if len(c.Members) > 8 {
-		return errors.New("maximum 8 members")
 	}
 	if e = os.MkdirAll(dir, 0700); e != nil {
 		return e
@@ -131,6 +153,12 @@ func loadHub(dir string) (*hub, error) {
 	if len(h.Secret) < 32 || len(h.Key) < 8 || len(h.Volume) < 16 || len(h.Members) == 0 {
 		return nil, errors.New("invalid config")
 	}
+	if h.MemberLimit == 0 {
+		h.MemberLimit = defaultMemberLimit
+	}
+	if err := validateMemberLimit(h.MemberLimit); err != nil {
+		return nil, err
+	}
 	for _, key := range h.Members {
 		if len(key) < 32 {
 			return nil, errors.New("invalid member key")
@@ -147,6 +175,9 @@ func loadHub(dir string) (*hub, error) {
 	}
 	if e == nil {
 		e = h.loadMembers()
+	}
+	if e == nil && len(h.Members) > h.MemberLimit {
+		e = fmt.Errorf("active roster has %d members, exceeding configured MemberLimit %d", len(h.Members), h.MemberLimit)
 	}
 	if e == nil {
 		e = h.loadRoles()
@@ -277,6 +308,7 @@ func main() {
 	dir := flag.String("data", "data", "private config and database directory")
 	release := flag.String("release", "", "version directory selected by the launcher")
 	initNames := flag.String("init", "", "create config with comma-separated member names")
+	memberLimit := flag.Int("member-limit", defaultMemberLimit, "set registration limit with -init only; runtime reads MemberLimit from hub.json")
 	ip := flag.String("ip", "127.0.0.1", "Mac Tailscale IPv4 for LiveKit ICE")
 	storage := flag.String("storage", "", "path on mounted volume for files")
 	addr := flag.String("listen", "127.0.0.1:7460", "loopback HTTP address behind Tailscale Serve")
@@ -285,11 +317,14 @@ func main() {
 		if *storage == "" {
 			*storage = filepath.Join(*dir, "storage")
 		}
-		if e := initHub(*dir, *storage, *initNames, *ip); e != nil {
+		if e := initHubWithLimit(*dir, *storage, *initNames, *ip, *memberLimit); e != nil {
 			log.Fatal(e)
 		}
 		log.Print("Created private hub.json and livekit.yaml. Give each person only their own member key.")
 		return
+	}
+	if *memberLimit != defaultMemberLimit {
+		log.Fatal("-member-limit requires -init; update MemberLimit in hub.json for an existing installation")
 	}
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil || !net.ParseIP(host).IsLoopback() {

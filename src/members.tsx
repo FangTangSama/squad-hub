@@ -13,6 +13,7 @@ export function MemberSettings({ session }: { session: Session }) {
   const [credential, setCredential] = useState<{ name: string; key: string }>()
   const [status, setStatus] = useState('')
   const { profile, api } = session
+  const limit = profile.roles?.memberLimit ?? 8
   useEffect(() => {
     if (!profile.owner) {
       setCredential(undefined)
@@ -45,9 +46,9 @@ export function MemberSettings({ session }: { session: Session }) {
 
   return <details className="roleSettings">
     <summary>成员管理</summary>
-    <p>小队成员 {profile.members.length} / 8</p>
+    <p>登记成员 {profile.members.length} / {limit}。此上限不代表同时在线或同时直播容量。</p>
     <label>新成员名<input aria-label="新成员名" maxLength={64} value={name} disabled={busy || !!credential} onChange={e => setName(e.target.value)} /></label>
-    <button disabled={busy || !!credential || !name.trim() || profile.members.length >= 8} onClick={() => ask({ action: 'add', target: name.trim() })}>新增成员</button>
+    <button disabled={busy || !!credential || !name.trim() || profile.members.length >= limit} onClick={() => ask({ action: 'add', target: name.trim() })}>新增成员</button>
     <label>现有成员
       <select aria-label="现有成员" disabled={busy || !!credential} value={target} onChange={e => setTarget(e.target.value)}>
         <option value="">请选择</option>

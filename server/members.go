@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -42,8 +43,8 @@ func (h *hub) loadMembers() error {
 		}
 		h.Members[name] = key
 	}
-	if len(h.Members) == 0 || len(h.Members) > 8 {
-		return errors.New("invalid active roster")
+	if len(h.Members) == 0 {
+		return errors.New("no active members")
 	}
 	return nil
 }
@@ -85,8 +86,8 @@ func (h *hub) manageMember(w http.ResponseWriter, r *http.Request, user string) 
 	next := membership{copyMap(h.membership.Rotated), copyMap(h.membership.Retired), copyMap(h.membership.Keys)}
 	switch in.Action {
 	case "add":
-		if len(h.Members) >= 8 {
-			http.Error(w, "小队最多 8 位成员", 409)
+		if len(h.Members) >= h.MemberLimit {
+			http.Error(w, fmt.Sprintf("小队登记上限为 %d 位成员", h.MemberLimit), 409)
 			return
 		}
 		for n := range h.Members {
