@@ -220,6 +220,7 @@ func (h *hub) routes() http.Handler {
 		respond(w, map[string]any{"serverVersion": serverVersion, "boot": h.boot, "minClient": minClient, "user": user, "members": names, "token": h.token(user, "squad", speaker),
 			"busToken": h.token(user, "squad-files", signalling), "owner": user == h.Owner, "storage": h.available()})
 	}))
+	m.HandleFunc("GET /api/storage-status", h.auth(h.storageStatus))
 	m.HandleFunc("POST /api/members", h.auth(h.manageMember))
 	m.HandleFunc("POST /api/roles", h.auth(h.setRole))
 	h.channelRoutes(m)
