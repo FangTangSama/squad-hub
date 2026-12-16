@@ -34,7 +34,7 @@ type VoiceMove = {
 type PublicGame = { title: string; sid: string }
 const knownGames = new Set(verifiedGames)
 const gamePollMs = 12000
-type Directory = { roster?: string[]; move?: VoiceMove; roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
+type Directory = { avatars?: Record<string,string>; roster?: string[]; move?: VoiceMove; roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
 
 export class Session {
   // This room never carries media. File signalling and presence survive voice switches.
@@ -329,7 +329,38 @@ export class Session {
     if (!desktop && this.api.base === location.origin && version && version !== webVersion)
       this.updateAvailable = true
   }
+  avatarVersions: Record<string,string> = {}
+  private avatarCache = new Map<string,{ version: string; url?: string; pending: Promise<string | undefined> }>()
+  avatar(id: string, version: string) {
+    if (!version || version !== this.avatarVersions[id] || this.closed) return Promise.resolve(undefined)
+    const cached = this.avatarCache.get(id)
+    if (cached?.version === version) return cached.pending
+    const entry = {
+      version,
+      url: undefined as string | undefined,
+      pending: Promise.resolve(undefined) as Promise<string | undefined>,
+    }
+    entry.pending = this.api.request('/api/profile/avatar/' + encodeURIComponent(id) + '/' + encodeURIComponent(version),
+      'GET', {}, undefined, AbortSignal.any([this.stop.signal, AbortSignal.timeout(8000)]))
+      .then(async res => {
+        if (res.headers.get('Content-Type') !== 'image/png') return undefined
+        const blob = await res.blob()
+        if (blob.size > 128 * 128 * 5 || this.closed || this.avatarCache.get(id) !== entry) return undefined
+        entry.url = URL.createObjectURL(blob)
+        return entry.url
+      })
+      .catch(() => undefined)
+    this.avatarCache.set(id, entry)
+    return entry.pending
+  }
   private directory(d: Directory) {
+    this.avatarVersions = d.avatars ?? {}
+    for (const [id, entry] of this.avatarCache) {
+      if (this.avatarVersions[id] !== entry.version) {
+        if (entry.url) URL.revokeObjectURL(entry.url)
+        this.avatarCache.delete(id)
+      }
+    }
     this.checkVersion(d.serverVersion)
     if (d.roster) this.profile.members = d.roster
     this.profile.roles = d.roles
@@ -620,6 +651,8 @@ export class Session {
     clearTimeout(this.pathsTimer)
     clearTimeout(this.maintenanceTimer)
     this.stop.abort()
+    for (const a of this.avatarCache.values()) if (a.url) URL.revokeObjectURL(a.url)
+    this.avatarCache.clear()
     const stopGames = this.gameChanges.then(async () => {
       if (!this.gameListener && !this.gameTitleListener) return
       this.gameListener?.()

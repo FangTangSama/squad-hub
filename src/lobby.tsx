@@ -25,7 +25,8 @@ import { streamOf, type Voice } from './room'
 import type { Editor } from './channels'
 import type { Channel } from './session'
 import { keyName } from './keys'
-import { Avatar, Stars, Planet, theme } from './art'
+import { Stars, Planet, theme } from './art'
+import { MemberAvatar } from './member-avatar'
 import { Modal } from './options'
 import { RoleSettings } from './roles'
 import { ClientUpdate } from './updates'
@@ -146,7 +147,7 @@ export function Stage({
                 <span />
               </div>
               <div className="portrait">
-                <Avatar index={idx} />
+                <MemberAvatar session={session} id={name} />
               </div>
               <div className="nameplate">
                 {speaking && <Bars />}
@@ -243,7 +244,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
           onClick={() => (mine ? settings('device') : edit(id))}
         >
           <span className="memberFace">
-            <Avatar index={profile.members.indexOf(id)} />
+            <MemberAvatar session={session} id={id} />
             <SignalBars session={session} id={id} />
           </span>
           <b>{id}</b>
@@ -365,7 +366,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
             return <div className={'channelRow' + (current ? ' selected' : '') + (unread ? ' unread' : '')} key={c.id}>
               <button className="channel" onClick={() => choose(c)} aria-label={'打开与 ' + c.direct + ' 的私聊'}
                 aria-current={current ? 'page' : undefined}>
-                <LockKeyhole />
+                <MemberAvatar session={session} id={c.direct!} />
                 <b>{c.direct}</b>
                 {unread && <span className="mentionBadge" title="有未读私聊">•</span>}
               </button>
@@ -393,7 +394,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
               offline.map((name) => (
                 <div key={name} className="member off">
                   <button className="person" onClick={() => edit(name)}>
-                    <Avatar index={profile.members.indexOf(name)} />
+                    <MemberAvatar session={session} id={name} />
                     <b>{name}</b>
                     <Send />
                   </button>
@@ -443,7 +444,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
         </button>
       </div>
       <div className="me">
-        <Avatar index={profile.members.indexOf(profile.user)} online={session.online} />
+        <MemberAvatar session={session} id={profile.user} online={session.online} />
         <div>
           <b>{profile.user}</b>
           <small>{self.isMicrophoneEnabled ? '麦克风已开启' : '麦克风已静音'}</small>
@@ -482,7 +483,7 @@ export function MemberPanel({
   return (
     <Modal title="小队成员" close={close}>
       <div className="userLabel">
-        <Avatar index={profile.members.indexOf(id)} online={online} />
+        <MemberAvatar session={session} id={id} online={online} />
         <b>{id}</b>
         <small>{online ? '在线' : '离线'}</small>
       </div>

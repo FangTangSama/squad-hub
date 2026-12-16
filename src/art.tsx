@@ -98,10 +98,10 @@ export const Face = memo(function Face({ index = 0 }: { index?: number }) {
   )
 })
 
-export function Avatar({ index, online }: { index: number; online?: boolean }) {
+export function Avatar({ index, online, src }: { index: number; online?: boolean; src?: string }) {
   return (
     <span className="avatar" style={theme(index)}>
-      <Face index={index} />
+      {src ? <img className="customAvatar" src={src} alt="" /> : <Face index={index} />}
       {online !== undefined && <i className={online ? 'online' : ''} />}
     </span>
   )

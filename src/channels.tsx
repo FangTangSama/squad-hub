@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Archive, Check, Hash, LockKeyhole, Volume2, Headphones, Radio, Users } from 'lucide-react'
 import type { Session, Channel } from './session'
-import { Avatar } from './art'
+import { MemberAvatar } from './member-avatar'
 import { Modal, Switch } from './options'
 import { message } from './files'
 import { pads } from './board'
@@ -83,7 +83,7 @@ export function ChannelEditor({
             </p>
             {(restricted || kind === 'voice') && (
               <div className="memberChecks">
-                {session.profile.members.map((id, i) => {
+                {session.profile.members.map((id) => {
                   const owner = id === (session.profile.roles?.owner ?? session.profile.user)
                   const self = owner || id === session.profile.user
                   const allowed = self || !restricted || members.includes(id)
@@ -108,7 +108,7 @@ export function ChannelEditor({
                             </span>
                           </>
                         )}
-                        <Avatar index={i} />
+                        <MemberAvatar session={session} id={id} />
                         <b>{id}</b>
                         {owner && <small>房主</small>}
                       </label>

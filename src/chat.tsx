@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { Avatar } from './art'
+import { MemberAvatar } from './member-avatar'
 import { invoke } from '@tauri-apps/api/core'
 import { windows } from './audio'
 import { mentionQuery, messageParts, type Mention } from './chatText'
@@ -301,7 +301,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                 }
               >
                 {!group ? (
-                  <Avatar index={Math.max(profile.members.indexOf(m.user), 0)} />
+                  <MemberAvatar session={session} id={m.user} />
                 ) : (
                   <time>{clock.format(m.created)}</time>
                 )}
@@ -488,7 +488,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => insertMention(name)}
               >
-                <Avatar index={Math.max(profile.members.indexOf(name), 0)} />
+                <MemberAvatar session={session} id={name} />
                 <span>{name}</span>
               </button>
             ))}

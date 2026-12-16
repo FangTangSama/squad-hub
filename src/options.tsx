@@ -8,6 +8,7 @@ import { windows } from './audio'
 import { actions, labels, defaults, keyName, type Action, type Hotkeys } from './keys'
 import type { Session } from './account'
 import { RoleSettings } from './roles'
+import { ProfileSettings } from './profile-settings'
 import { MemberSettings } from './members'
 import { StorageStatus } from './storage'
 import { OfflineInventory } from './offline-inventory'
@@ -367,6 +368,7 @@ export function Settings({
               <GameDetection session={session} />
             </>
           )}
+          {profile.roles?.profileEditing && <ProfileSettings session={session} />}
           {profile.roles && <RoleSettings session={session} />}
           {profile.owner && profile.roles?.manageMembers && <MemberSettings session={session} /> }
           {profile.owner && profile.roles?.storageStatus && <StorageStatus session={session} />}
