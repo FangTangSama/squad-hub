@@ -17,6 +17,7 @@ import (
 type roleState struct {
 	Owner     string
 	Admins    []string
+	Movers    []string
 	Publisher string
 	Digest    string
 }
@@ -60,10 +61,14 @@ func (h *hub) authorizedPublisher(r *http.Request) bool {
 func (h *hub) manager(user string) bool {
 	return user != "" && (user == h.Owner || slices.Contains(h.roles.Admins, user))
 }
+func (h *hub) canMove(user string) bool {
+	return h.manager(user) || slices.Contains(h.roles.Movers, user)
+}
 func (h *hub) roleView(user string) map[string]any {
-	v := map[string]any{"owner": h.Owner, "admin": slices.Contains(h.roles.Admins, user), "publisher": h.roles.Publisher}
+	v := map[string]any{"canMove": h.canMove(user), "owner": h.Owner, "admin": slices.Contains(h.roles.Admins, user), "publisher": h.roles.Publisher}
 	if user == h.Owner {
 		v["admins"] = h.roles.Admins
+		v["movers"] = h.roles.Movers
 	}
 	return v
 }
@@ -89,8 +94,21 @@ func (h *hub) setRole(w http.ResponseWriter, r *http.Request, user string) {
 	next := h.roles
 	next.Owner = h.Owner
 	next.Admins = slices.Clone(next.Admins)
+	next.Movers = slices.Clone(next.Movers)
+	mover := slices.Index(next.Movers, in.Target)
 	idx := slices.Index(next.Admins, in.Target)
 	switch in.Action {
+	case "grantMove", "revokeMove":
+		if in.Target == user || idx >= 0 {
+			http.Error(w, "房主和管理员已有移动权限", 400)
+			return
+		}
+		if in.Action == "grantMove" && mover < 0 {
+			next.Movers = append(next.Movers, in.Target)
+		}
+		if in.Action == "revokeMove" && mover >= 0 {
+			next.Movers = slices.Delete(next.Movers, mover, mover+1)
+		}
 	case "grant", "revoke":
 		if in.Target == user {
 			http.Error(w, "不能修改自己的权限", 400)
@@ -127,12 +145,16 @@ func (h *hub) setRole(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "未知操作", 400)
 		return
 	}
+	if mover >= 0 && (in.Action == "grant" || next.Owner == in.Target) {
+		next.Movers = slices.Delete(next.Movers, mover, mover+1)
+	}
 	if e := h.persistRoles(next); e != nil {
 		http.Error(w, "保存失败，权限未变更", 500)
 		return
 	}
 	h.Owner = next.Owner
 	h.roles = next
+	clear(h.channels.moves)
 	h.channels.changed()
 	w.WriteHeader(http.StatusNoContent)
 }

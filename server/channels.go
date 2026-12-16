@@ -13,14 +13,18 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"squadhub/internal/rooms"
 )
 
 // A short, authenticated long poll updates the sidebar even outside voice.
 // Serialize permission checks with mutations. Never hold the lock while waiting.
 type channelState struct {
 	sync.Mutex
-	revision string
-	wake     chan struct{}
+	revision       string
+	wake           chan struct{}
+	moves          map[string]voiceMove
+	participantSID func(string, string, string) (string, error)
 }
 
 func (s *channelState) changed() {
@@ -51,6 +55,7 @@ type channel struct {
 
 func (h *hub) initChannels() error {
 	h.channels.changed()
+	h.channels.participantSID = rooms.ParticipantSID
 	_, err := h.db.Exec(`
  CREATE TABLE IF NOT EXISTS channels (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
@@ -83,6 +88,7 @@ func (h *hub) channelRoutes(m *http.ServeMux) {
 	for _, pattern := range []string{"POST /api/channels", "PATCH /api/channels/{channel}", "DELETE /api/channels/{channel}"} {
 		m.HandleFunc(pattern, h.auth(h.manageChannel))
 	}
+	m.HandleFunc("POST /api/channels/{channel}/move", h.auth(h.moveMember))
 	m.HandleFunc("POST /api/channels/{channel}/join", h.auth(h.voiceToken))
 	m.HandleFunc("POST /api/channels/{channel}/messages/media", h.fileRequest(h.auth(h.uploadChatMedia)))
 	m.HandleFunc("GET /api/channels/{channel}/messages/{message}/media", h.fileRequest(h.auth(h.readChatMedia)))
@@ -188,7 +194,18 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "读取频道失败", 500)
 		return
 	}
-	respond(w, map[string]any{"serverVersion": serverVersion, "revision": s.revision, "channels": list, "roles": h.roleView(user)})
+	result := map[string]any{"serverVersion": serverVersion, "revision": s.revision, "channels": list, "roles": h.roleView(user)}
+	if m, ok := h.pendingMove(user); ok {
+		result["move"] = m
+	}
+	respond(w, result)
+}
+
+func voiceRoom(c channel) string {
+	if c.ID == "lobby" {
+		return "squad"
+	}
+	return fmt.Sprintf("voice-%s-%d", c.ID, c.Version)
 }
 
 func (h *hub) voiceToken(w http.ResponseWriter, r *http.Request, user string) {
@@ -198,12 +215,17 @@ func (h *hub) voiceToken(w http.ResponseWriter, r *http.Request, user string) {
 	if !ok {
 		return
 	}
+	if r.URL.Query().Has("move") {
+		m, ok := h.pendingMove(user)
+		if !ok || m.ID != r.URL.Query().Get("move") || m.Destination != c.ID {
+			http.Error(w, "移动请求已失效", 409)
+			return
+		}
+	}
+	delete(h.channels.moves, user)
 	// Never reuse a media room after a permissions change. A previously
 	// issued JWT cannot enter the next generation, even before it expires.
-	name := fmt.Sprintf("voice-%s-%d", c.ID, c.Version)
-	if c.ID == "lobby" {
-		name = "squad"
-	}
+	name := voiceRoom(c)
 	role := speaker
 	if user != h.Owner && slices.Contains(c.Listeners, user) {
 		role = audience

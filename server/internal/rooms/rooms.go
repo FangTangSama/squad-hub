@@ -69,6 +69,20 @@ type participant struct {
 	Tracks   []struct{ Source any }
 }
 
+// ParticipantSID identifies this specific voice connection, not a later rejoin.
+func ParticipantSID(dir, room, user string) (string, error) {
+	var list struct{ Participants []participant }
+	if err := roomQuery(dir, room, &list); err != nil {
+		return "", err
+	}
+	for _, p := range list.Participants {
+		if p.Identity == user {
+			return p.Sid, nil
+		}
+	}
+	return "", nil
+}
+
 func Inspect(dir string) (Activity, error) {
 	return inspect(func(name string, result any) error { return roomQuery(dir, name, result) })
 }
