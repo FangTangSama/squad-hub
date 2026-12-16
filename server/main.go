@@ -141,7 +141,7 @@ func loadHub(dir string) (*hub, error) {
 		return nil, e
 	}
 	h.db.SetMaxOpenConns(1)
-	_, e = h.db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, sender TEXT, recipient TEXT, name TEXT, bytes INTEGER, sha TEXT, ready INTEGER DEFAULT 0, created INTEGER)")
+	_, e = h.db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, sender TEXT, recipient TEXT, name TEXT, bytes INTEGER, sha TEXT, ready INTEGER DEFAULT 0, created INTEGER); CREATE INDEX IF NOT EXISTS files_inventory ON files(ready)")
 	if e == nil {
 		e = h.initChannels()
 	}
@@ -220,6 +220,7 @@ func (h *hub) routes() http.Handler {
 		respond(w, map[string]any{"serverVersion": serverVersion, "boot": h.boot, "minClient": minClient, "user": user, "members": names, "token": h.token(user, "squad", speaker),
 			"busToken": h.token(user, "squad-files", signalling), "owner": user == h.Owner, "storage": h.available()})
 	}))
+	m.HandleFunc("GET /api/offline-inventory", h.auth(h.offlineInventory))
 	m.HandleFunc("GET /api/storage-status", h.auth(h.storageStatus))
 	m.HandleFunc("POST /api/members", h.auth(h.manageMember))
 	m.HandleFunc("POST /api/roles", h.auth(h.setRole))

@@ -71,6 +71,7 @@ func (h *hub) roleView(user string) map[string]any {
 		v["movers"] = h.roles.Movers
 		v["manageMembers"] = true
 		v["storageStatus"] = true
+		v["offlineInventory"] = true
 	}
 	return v
 }

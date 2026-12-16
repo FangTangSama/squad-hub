@@ -371,6 +371,9 @@ select {
 .roleSettings { margin: 12px 0; padding: 12px; border: 1px solid #ffffff26; border-radius: 12px; overflow-wrap: anywhere; }
 .roleSettings summary { cursor: pointer; font-weight: 650; }
 .roleSettings label { display: flex; justify-content: space-between; align-items: center; }
+.offlineInventory { list-style: none; margin: 0; padding: 0; }
+.offlineInventory li { padding: 8px 0; border-bottom: 1px solid #ffffff26; }
+.offlineInventory small { display: block; margin-top: 3px; }
 .roleSettings input { width: 100%; font-family: monospace; }
 .roleSettings button { margin: 8px 6px 0 0; padding: 8px 10px; background: #495587; color: white; border-radius: 8px; }
 .roleConfirm { padding-top: 10px; color: #ffce99; }

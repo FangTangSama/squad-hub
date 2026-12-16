@@ -203,6 +203,8 @@ launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.squadhub.host.p
 
 **文件存储盘（开发版）**：房主在「用户设置 → 本机 → 文件存储盘 → 查看磁盘用量」查看整个存储卷的已用、可用和总量，不是小队文件单独占用。未检测到原存储盘时不返回系统盘用量。
 
+**离线文件清单（开发版）**：房主在「用户设置 → 本机 → 离线文件清单」按 20 条分页查看已校验入库的文件名、登记大小、时间和存储状态。登记总量不含聊天附件或未完成上传，不等于整个磁盘上的实际占用；仅对当页核对文件是否在盘、大小是否匹配。没有下载入口，也不改变收发双方的访问权。存储盘离线时仍显示数据库登记，清单不支持删除。
+
 **跨语音房移动成员（开发版，未包含在 0.5.1 发布包中）**
 
 * 房主、管理员可以把侧栏中正在语音的队友拖到另一间语音房，也可点队友名字，在「移动到」中选择频道。房主在队友的「管理成员权限」或「用户设置 → 本机 → 小队权限」中可以只授予或撤销移动权限，不必给管理员权限。
@@ -306,7 +308,7 @@ npm run bundle
 
 先构建前端再构建服务端，网页资源会嵌入二进制。在 macOS 上可运行 `npm run bundle -- --bundles dmg` 构建 Mac 桌面端。端到端测试需要本机 Chrome，项目下的 .tools 临时目录，以及指向当前平台二进制的 HUB_BIN 和 LIVEKIT_BIN 环境变量。运行 `npm test`。未设变量时该测试会跳过。默认占用回环 17460、7880、7881 和 7882。
 
-语音移动可单独运行 `node --test tests/voice-move.mjs`。设置相同的 HUB_BIN 和 LIVEKIT_BIN，使用回环 17468 及同一组 LiveKit 端口，不与其他联调并行。成员管理和磁盘读数可单独运行 `node --test tests/members.mjs`，用回环 17469 及同一组 LiveKit 端口。
+语音移动可单独运行 `node --test tests/voice-move.mjs`。设置相同的 HUB_BIN 和 LIVEKIT_BIN，使用回环 17468 及同一组 LiveKit 端口，不与其他联调并行。成员管理和磁盘读数可单独运行 `node --test tests/members.mjs`，用回环 17469 及同一组 LiveKit 端口。离线文件清单可运行 `node --test tests/offline-inventory.mjs`；使用回环 17470，脚本只写合成上传数据。
 
 在 Windows 下编译好发布版并设置上述两个变量后，可依次运行 `node --test tests/chat-local.test.mjs` 和 `node tests/desktop.mjs`。所有联调共用回环端口，请逐个运行。桌面测试会启动本机服务和三次桌面进程，使用新建的临时 WebView2 配置与回环调试端口，结束后关闭测试进程。聊天测试使用合成的 PNG 粘贴事件、两帧 GIF 和录制画布生成的 WebM，不读取或修改系统剪贴板。测试账号及数据在本地 `.tools` 内，请勿分享此目录。
 
