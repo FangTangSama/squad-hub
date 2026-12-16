@@ -21,7 +21,7 @@ export type Profile = {
   token: string
   busToken: string
   owner: boolean
-  roles?: { owner: string; publisher: string; admin: boolean; admins?: string[] | null; movers?: string[] | null; canMove?: boolean; direct?: boolean; gameStatus?: boolean; profileEditing?: boolean; manageMembers?: boolean; memberLimit?: number; storageStatus?: boolean; offlineInventory?: boolean }
+  roles?: { owner: string; publisher: string; admin: boolean; admins?: string[] | null; movers?: string[] | null; canMove?: boolean; direct?: boolean; gameStatus?: boolean; profileEditing?: boolean; nicknameEditing?: boolean; manageMembers?: boolean; memberLimit?: number; storageStatus?: boolean; offlineInventory?: boolean }
   storage: boolean
 }
 export type Maintenance = {

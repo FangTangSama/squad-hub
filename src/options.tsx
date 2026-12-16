@@ -401,7 +401,7 @@ export function Settings({
           </div>
           <p>也会跟随系统的减少动态效果设置。</p>
           <div className="deviceBox">
-            <b>{profile.user}</b>
+            <b>{session.memberLabel(profile.user)}</b>
             <small>{new URL(api.base).host}</small>
             <p>{remembered ? '已记住此设备，下次自动加入并保持静音。' : '本次登录未保存。'}</p>
           </div>

@@ -109,7 +109,7 @@ export function ChannelEditor({
                           </>
                         )}
                         <MemberAvatar session={session} id={id} />
-                        <b>{id}</b>
+                        <b>{session.memberLabel(id)}</b>
                         {owner && <small>房主</small>}
                       </label>
                       {kind === 'voice' && !self && allowed && (

@@ -341,7 +341,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             ) : tab === 'chat' ? (
               <>
                 <Hash />
-                <b>{textChannel.name}</b>
+                <b>{textChannel.direct ? session.memberLabel(textChannel.direct) : textChannel.name}</b>
               </>
             ) : (
               <>
@@ -406,7 +406,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               <div className="pinnedStream">
                 <Player v={v} />
                 <div className="line">
-                  <b>{v.watching}</b>
+                  <b>{session.memberLabel(v.watching)}</b>
                   <button onClick={() => openTab('voice')}>返回语音房</button>
                   <button className="icon" title="停止观看直播" onClick={() => v.select('')}>
                     <X />
@@ -431,7 +431,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                   <select aria-label="收件人" value={to} onChange={(e) => setTo(e.target.value)}>
                     {others.map((n) => (
                       <option key={n} value={n}>
-                        {n}
+                        {session.memberLabel(n)}
                       </option>
                     ))}
                   </select>

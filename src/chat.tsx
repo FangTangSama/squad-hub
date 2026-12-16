@@ -267,7 +267,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
         {data && !data.more && (
           <div className="chatIntro">
             <div>{c.private ? <LockKeyhole /> : <Hash />}</div>
-            <h3>{c.name}</h3>
+            <h3>{c.direct ? session.memberLabel(c.direct) : c.name}</h3>
             <p>
               {c.direct ? '只有你和对方能在应用里查看此私聊。消息未端到端加密。' : c.private
                 ? '只有获准加入的成员能看到这个频道的消息。'
@@ -311,7 +311,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                       <Reply />
                       {m.parentUser ? (
                         <>
-                          <b>{m.parentUser}</b>
+                          <b>{session.memberLabel(m.parentUser)}</b>
                           {m.parentText}
                         </>
                       ) : (
@@ -321,7 +321,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                   )}
                   {!group && (
                     <div className="postTitle">
-                      <b>{m.user}</b>
+                      <b>{session.memberLabel(m.user)}</b>
                       {mine && <small>我</small>}
                       <time title={new Date(m.created).toLocaleString()}>{clock.format(m.created)}</time>
                     </div>
@@ -489,7 +489,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                 onClick={() => insertMention(name)}
               >
                 <MemberAvatar session={session} id={name} />
-                <span>{name}</span>
+                <span>{session.memberLabel(name)}</span>
               </button>
             ))}
           </div>

@@ -70,6 +70,7 @@ func (h *hub) initChannels() error {
  id TEXT PRIMARY KEY, first TEXT NOT NULL, second TEXT NOT NULL,
  changes INTEGER NOT NULL DEFAULT 0, UNIQUE(first,second));
  CREATE INDEX IF NOT EXISTS direct_by_second ON direct_dialogs(second);
+ CREATE TABLE IF NOT EXISTS member_nicknames (member TEXT PRIMARY KEY, name TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS member_avatars (member TEXT PRIMARY KEY, revision TEXT NOT NULL, image BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS messages (
  id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, author TEXT NOT NULL,
@@ -242,7 +243,12 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "读取头像列表失败", 503)
 		return
 	}
-	result := map[string]any{"avatars": avatars, "serverVersion": serverVersion, "revision": s.revisionFor(user), "channels": list, "roles": h.roleView(user), "roster": h.memberNames()}
+	nicknames, e := h.nicknames()
+	if e != nil {
+		http.Error(w, "读取昵称列表失败", 503)
+		return
+	}
+	result := map[string]any{"nicknames": nicknames, "avatars": avatars, "serverVersion": serverVersion, "revision": s.revisionFor(user), "channels": list, "roles": h.roleView(user), "roster": h.memberNames()}
 	if m, ok := h.pendingMove(user); ok {
 		result["move"] = m
 	}

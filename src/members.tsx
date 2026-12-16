@@ -52,7 +52,7 @@ export function MemberSettings({ session }: { session: Session }) {
     <label>现有成员
       <select aria-label="现有成员" disabled={busy || !!credential} value={target} onChange={e => setTarget(e.target.value)}>
         <option value="">请选择</option>
-        {profile.members.filter(n => n !== profile.user).map(n => <option key={n} value={n}>{n}</option>)}
+        {profile.members.filter(n => n !== profile.user).map(n => <option key={n} value={n}>{session.memberLabel(n)}</option>)}
       </select>
     </label>
     <button disabled={busy || !!credential || !target} onClick={() => ask({ action: 'rotate', target })}>重置成员密钥</button>

@@ -256,6 +256,7 @@ func (h *hub) routes() http.Handler {
 	m.HandleFunc("POST /api/members", h.auth(h.manageMember))
 	m.HandleFunc("GET /api/game-status", h.auth(h.readGameStatus))
 	m.HandleFunc("POST /api/game-status", h.auth(h.updateGameStatus))
+	m.HandleFunc("POST /api/profile/nickname", h.auth(h.changeNickname))
 	m.HandleFunc("POST /api/profile/avatar", h.auth(h.changeAvatar))
 	m.HandleFunc("DELETE /api/profile/avatar", h.auth(h.changeAvatar))
 	m.HandleFunc("GET /api/profile/avatar/{member}/{revision}", h.auth(h.readAvatar))

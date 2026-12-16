@@ -151,7 +151,7 @@ export function Stage({
               </div>
               <div className="nameplate">
                 {speaking && <Bars />}
-                <b>{name}</b>
+                <b>{session.memberLabel(name)}</b>
                 {!p.isMicrophoneEnabled && <MicOff />}
               </div>
               {sharing ? (
@@ -247,7 +247,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
             <MemberAvatar session={session} id={id} />
             <SignalBars session={session} id={id} />
           </span>
-          <b>{id}</b>
+          <b>{session.memberLabel(id)}</b>
           {mine && <small>我</small>}
           {game && <small className="currentGame" title={'正在玩：' + game}>{game}</small>}
           {mine && v.deaf && <Headphones />}
@@ -367,7 +367,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
               <button className="channel" onClick={() => choose(c)} aria-label={'打开与 ' + c.direct + ' 的私聊'}
                 aria-current={current ? 'page' : undefined}>
                 <MemberAvatar session={session} id={c.direct!} />
-                <b>{c.direct}</b>
+                <b>{session.memberLabel(c.direct!)}</b>
                 {unread && <span className="mentionBadge" title="有未读私聊">•</span>}
               </button>
             </div>
@@ -395,7 +395,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
                 <div key={name} className="member off">
                   <button className="person" onClick={() => edit(name)}>
                     <MemberAvatar session={session} id={name} />
-                    <b>{name}</b>
+                    <b>{session.memberLabel(name)}</b>
                     <Send />
                   </button>
                 </div>
@@ -446,7 +446,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
       <div className="me">
         <MemberAvatar session={session} id={profile.user} online={session.online} />
         <div>
-          <b>{profile.user}</b>
+          <b>{session.memberLabel(profile.user)}</b>
           <small>{self.isMicrophoneEnabled ? '麦克风已开启' : '麦克风已静音'}</small>
         </div>
         <button
@@ -484,7 +484,7 @@ export function MemberPanel({
     <Modal title="小队成员" close={close}>
       <div className="userLabel">
         <MemberAvatar session={session} id={id} online={online} />
-        <b>{id}</b>
+        <b>{session.memberLabel(id)}</b>
         <small>{online ? '在线' : '离线'}</small>
       </div>
       {online && <SignalBars session={session} id={id} detail />}

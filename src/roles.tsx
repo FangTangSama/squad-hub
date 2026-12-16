@@ -45,7 +45,7 @@ export function RoleSettings({ session, member }: { session: Session; member?: s
             select(e.target.value); setCode(''); setConfirm(undefined); setStatus('')
           }}>
             <option value="">请选择</option>
-            {profile.members.map(n => <option key={n} value={n}>{n}{n === profile.user ? '（我）' : roles.admins?.includes(n) ? '（管理员）' : roles.movers?.includes(n) ? '（可移动成员）' : ''}</option>)}
+            {profile.members.map(n => <option key={n} value={n}>{session.memberLabel(n)}{n === profile.user ? '（我）' : roles.admins?.includes(n) ? '（管理员）' : roles.movers?.includes(n) ? '（可移动成员）' : ''}</option>)}
           </select>
         </label>}
         {target && !confirm && <>

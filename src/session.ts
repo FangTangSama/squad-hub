@@ -34,7 +34,7 @@ type VoiceMove = {
 type PublicGame = { title: string; sid: string }
 const knownGames = new Set(verifiedGames)
 const gamePollMs = 12000
-type Directory = { avatars?: Record<string,string>; roster?: string[]; move?: VoiceMove; roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
+type Directory = { nicknames?: Record<string,string>; avatars?: Record<string,string>; roster?: string[]; move?: VoiceMove; roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
 
 export class Session {
   // This room never carries media. File signalling and presence survive voice switches.
@@ -329,6 +329,11 @@ export class Session {
     if (!desktop && this.api.base === location.origin && version && version !== webVersion)
       this.updateAvailable = true
   }
+  nicknames: Record<string, string> = {}
+  memberLabel(id: string) {
+    const nickname = Object.hasOwn(this.nicknames, id) ? this.nicknames[id] : ''
+    return nickname && nickname !== id ? id + ' · ' + nickname : id
+  }
   avatarVersions: Record<string,string> = {}
   private avatarCache = new Map<string,{ version: string; url?: string; pending: Promise<string | undefined> }>()
   avatar(id: string, version: string) {
@@ -355,6 +360,7 @@ export class Session {
   }
   private directory(d: Directory) {
     this.avatarVersions = d.avatars ?? {}
+    this.nicknames = d.nicknames ?? {}
     for (const [id, entry] of this.avatarCache) {
       if (this.avatarVersions[id] !== entry.version) {
         if (entry.url) URL.revokeObjectURL(entry.url)
