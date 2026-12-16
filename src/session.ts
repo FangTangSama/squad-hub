@@ -14,6 +14,7 @@ import { version as webVersion } from '../package.json'
 export type Channel = {
   id: string
   kind: 'text' | 'voice'
+  direct?: string
   name: string
   private: boolean
   members?: string[]
@@ -418,6 +419,18 @@ export class Session {
       delay = 2500
     }
     if (!this.closed) this.updateTimer = window.setTimeout(() => void this.poll(), delay)
+  }
+  async openDirect(member: string) {
+    const known = this.channels.find(c => c.direct === member)
+    if (known) return known
+    const res = await this.api.request('/api/direct', 'POST', {},
+      new Blob([JSON.stringify({ member })], { type: 'application/json' }), AbortSignal.timeout(8000))
+    const { id } = await res.json()
+    this.directory(await this.api.json<Directory>(''))
+    if (this.closed) throw Error('小队连接已关闭')
+    const chat = this.channels.find(c => c.id === id && c.direct === member)
+    if (!chat) throw Error('私聊暂不可用')
+    return chat
   }
   voiceLocation(id: string) {
     if (id === this.profile.user || this.voice.room.remoteParticipants.has(id)) return this.voiceId

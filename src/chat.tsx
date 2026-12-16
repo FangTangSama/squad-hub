@@ -57,6 +57,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   const [error, fail] = useState('')
   const [loading, load] = useState(true)
   const [pending, working] = useState(false)
+  const [outgoing, showOutgoing] = useState<{ text: string; after: number }>()
   const busy = pending || !!upload
   const [retry, refresh] = useState(0)
   const [bottom, setBottom] = useState(true)
@@ -215,9 +216,14 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
       form.append('message', JSON.stringify(body))
       form.append('file', file)
     }
+    if (c.direct && !editing && !file && !before) {
+      showOutgoing({ text: text.trim(), after: data?.messages.at(-1)?.id ?? 0 })
+      requestAnimationFrame(followLatest)
+    }
     const ok = editing
       ? await action('/' + editing.id, 'PATCH', { text })
       : await action('', 'POST', file ? form : body)
+    showOutgoing(undefined)
     if (ok) {
       if (!editing) {
         if (pages.length) navigate([])
@@ -263,7 +269,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
             <div>{c.private ? <LockKeyhole /> : <Hash />}</div>
             <h3>{c.name}</h3>
             <p>
-              {c.private
+              {c.direct ? '只有你和对方能在应用里查看此私聊。消息未端到端加密。' : c.private
                 ? '只有获准加入的成员能看到这个频道的消息。'
                 : '这里是频道的起点，和小队打个招呼吧。'}
             </p>
@@ -347,7 +353,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                     {!!m.edited && <small>已编辑</small>}
                   </div>
                   {m.media && (
-                    <ChatMedia api={api} path={path + '/' + m.id} media={m.media} resize={followLatest} />
+                    <ChatMedia api={api} path={path + '/' + m.id} media={m.media} resize={followLatest} allowSave={!!c.direct} />
                   )}
                   {m.reactions.length > 0 && (
                     <div className="reactionRow">
@@ -417,7 +423,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                       <Pencil />
                     </button>
                   )}
-                  {(mine || profile.owner || profile.roles?.admin) && (
+                  {(mine || (!c.direct && (profile.owner || profile.roles?.admin))) && (
                     <button title="删除消息" onClick={() => confirm(m.id)}>
                       <Trash2 />
                     </button>
@@ -432,6 +438,8 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
             查看更新的消息
           </button>
         )}
+        {outgoing && !list.some(m => m.id > outgoing.after && m.user === profile.user && m.text === outgoing.text) &&
+          <div className="directPending" role="status"><span>{outgoing.text}</span><small>正在发送私聊…</small></div>}
       </div>
       {(!!before || !bottom) && (
         <button

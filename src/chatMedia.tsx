@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Play, RefreshCw, ZoomIn, X } from 'lucide-react'
-import { type API, format, message } from './files'
+import { chooseSink, type API, format, message } from './files'
+import { desktop } from './room'
 import { Modal } from './options'
 
 export type Attachment = { name: string; mime: string; size: number }
@@ -108,11 +109,13 @@ export function ChatMedia({
   path,
   media,
   resize,
+  allowSave = false,
 }: {
   api: API
   path: string
   media: Attachment
   resize: () => void
+  allowSave?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [blob, setBlob] = useState<Blob>()
@@ -149,6 +152,29 @@ export function ChatMedia({
     return () => controller.abort()
   }, [api, path, attempt, media.mime, media.size])
 
+  const [saving, setSaving] = useState(false)
+  const [saveError, reportSave] = useState('')
+  async function saveLoaded() {
+    if (!blob || saving) return
+    setSaving(true)
+    reportSave('')
+    try {
+      const sink = await chooseSink(media.name)
+      try {
+        if (sink.size !== 0) throw Error('请选择另一个文件名，以免覆盖已有文件')
+        const part = 4 * 1024 * 1024
+        for (let pos = 0; pos < blob.size; pos += part) {
+          await sink.write(new Uint8Array(await blob.slice(pos, pos + part).arrayBuffer()))
+        }
+      } finally {
+        await sink.close()
+      }
+    } catch (e) {
+      reportSave(message(e))
+    } finally {
+      setSaving(false)
+    }
+  }
   const codecError = () => fail('设备无法播放此视频或文件已损坏')
   return (
     <div className="chatMedia" ref={ref}>
@@ -194,6 +220,10 @@ export function ChatMedia({
           正在加载{video ? '视频' : '图片'}…
         </span>
       )}
+      {allowSave && src && (desktop
+        ? <button className="mediaStatus" disabled={saving} onClick={() => void saveLoaded()}>{saving ? '正在保存…' : '下载私聊附件'}</button>
+        : <a className="mediaStatus" href={src} download={media.name}>下载私聊附件</a>)}
+      {saveError && <small role="status">{saveError}</small>}
       <small title={media.name}>
         {media.name} · {format(media.size)}
       </small>

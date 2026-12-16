@@ -630,6 +630,15 @@ function Hub({ session, leave, forget, notice }: HubProps) {
           id={expand}
           session={session}
           close={() => setExpand('')}
+          direct={async () => {
+            try {
+              const chat = await session.openDirect(expand)
+              setExpand('')
+              void choose(chat)
+            } catch (e) {
+              notice(message(e))
+            }
+          }}
           send={() => {
             setTo(expand)
             openTab('files')

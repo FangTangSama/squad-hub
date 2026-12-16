@@ -279,7 +279,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
           )}
         </div>
         {session.channels
-          .filter((c) => c.kind === kind)
+          .filter((c) => c.kind === kind && !c.direct)
           .map((c) => {
             const joined = voice && session.voiceId === c.id
             const selected = voice ? joined && tab === 'voice' : tab === 'chat' && c.id === textId
@@ -343,6 +343,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
       </>
     )
   }
+  const chats = session.channels.filter(c => c.direct)
   return (
     <aside className="roster">
       <div className="banner">
@@ -354,6 +355,21 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
       </div>
       <div className="people">
         {section('text')}
+        {chats.length > 0 && <>
+          <div className="line sectionName">私聊</div>
+          {chats.map(c => {
+            const unread = session.unread(c)
+            const current = tab === 'chat' && textId === c.id
+            return <div className={'channelRow' + (current ? ' selected' : '') + (unread ? ' unread' : '')} key={c.id}>
+              <button className="channel" onClick={() => choose(c)} aria-label={'打开与 ' + c.direct + ' 的私聊'}
+                aria-current={current ? 'page' : undefined}>
+                <LockKeyhole />
+                <b>{c.direct}</b>
+                {unread && <span className="mentionBadge" title="有未读私聊">•</span>}
+              </button>
+            </div>
+          })}
+        </>}
         {section('voice')}
         {other.length > 0 && (
           <>
@@ -447,17 +463,20 @@ export function MemberPanel({
   id,
   session,
   send,
+  direct,
   close,
 }: {
   id: string
   session: Session
   send: () => void
+  direct: () => Promise<void>
   close: () => void
 }) {
   const { voice: v, profile } = session
   const online = session.bus.remoteParticipants.has(id)
   const source = session.voiceLocation(id)
   const targets = session.moveTargets(id, source)
+  const [opening, setOpening] = useState(false)
   return (
     <Modal title="小队成员" close={close}>
       <div className="userLabel">
@@ -499,6 +518,10 @@ export function MemberPanel({
         ))}
       {profile.owner && profile.roles?.canMove && id !== profile.user &&
         <RoleSettings key={id} session={session} member={id} />}
+      {profile.roles?.direct && id !== profile.user && <button className="primary full" disabled={opening} onClick={() => {
+        setOpening(true)
+        void direct().finally(() => setOpening(false))
+      }}>{opening ? '打开私聊中…' : '发私聊'}</button>}
       <button className="primary full" onClick={send}>
         <Send />
         发文件
