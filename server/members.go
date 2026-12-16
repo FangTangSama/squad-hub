@@ -145,6 +145,7 @@ func (h *hub) manageMember(w http.ResponseWriter, r *http.Request, user string) 
 	}
 	delete(h.rtc, name)
 	delete(h.channels.moves, name)
+	delete(h.channels.gameStatus, name)
 	h.channels.changed()
 	if key == "" {
 		w.WriteHeader(204)

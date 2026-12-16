@@ -65,7 +65,7 @@ func (h *hub) canMove(user string) bool {
 	return h.manager(user) || slices.Contains(h.roles.Movers, user)
 }
 func (h *hub) roleView(user string) map[string]any {
-	v := map[string]any{"direct": true, "canMove": h.canMove(user), "owner": h.Owner, "admin": slices.Contains(h.roles.Admins, user), "publisher": h.roles.Publisher}
+	v := map[string]any{"direct": true, "gameStatus": true, "canMove": h.canMove(user), "owner": h.Owner, "admin": slices.Contains(h.roles.Admins, user), "publisher": h.roles.Publisher}
 	if user == h.Owner {
 		v["admins"] = h.roles.Admins
 		v["movers"] = h.roles.Movers

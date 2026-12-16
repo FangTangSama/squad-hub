@@ -83,6 +83,21 @@ func ParticipantSID(dir, room, user string) (string, error) {
 	return "", nil
 }
 
+// ParticipantSIDs reports active data-room identities for ephemeral presence.
+func ParticipantSIDs(dir, room string) (map[string]string, error) {
+	var list struct{ Participants []participant }
+	if err := roomQuery(dir, room, &list); err != nil {
+		return nil, err
+	}
+	result := make(map[string]string, len(list.Participants))
+	for _, p := range list.Participants {
+		if p.Identity != "" && p.Sid != "" {
+			result[p.Identity] = p.Sid
+		}
+	}
+	return result, nil
+}
+
 func Inspect(dir string) (Activity, error) {
 	return inspect(func(name string, result any) error { return roomQuery(dir, name, result) })
 }

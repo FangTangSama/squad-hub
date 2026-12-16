@@ -26,6 +26,8 @@ type channelState struct {
 	moves          map[string]voiceMove
 	direct         map[string]directVersion
 	participantSID func(string, string, string) (string, error)
+	gameSessions   func(string, string) (map[string]string, error)
+	gameStatus     map[string]gameState
 }
 
 func (s *channelState) changed() {
@@ -58,6 +60,7 @@ type channel struct {
 func (h *hub) initChannels() error {
 	h.channels.changed()
 	h.channels.participantSID = rooms.ParticipantSID
+	h.channels.gameSessions = rooms.ParticipantSIDs
 	_, err := h.db.Exec(`
  CREATE TABLE IF NOT EXISTS channels (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,

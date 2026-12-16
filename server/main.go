@@ -254,6 +254,8 @@ func (h *hub) routes() http.Handler {
 	m.HandleFunc("GET /api/offline-inventory", h.auth(h.offlineInventory))
 	m.HandleFunc("GET /api/storage-status", h.auth(h.storageStatus))
 	m.HandleFunc("POST /api/members", h.auth(h.manageMember))
+	m.HandleFunc("GET /api/game-status", h.auth(h.readGameStatus))
+	m.HandleFunc("POST /api/game-status", h.auth(h.updateGameStatus))
 	m.HandleFunc("POST /api/roles", h.auth(h.setRole))
 	h.channelRoutes(m)
 	h.updateRoutes(m)
