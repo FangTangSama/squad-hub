@@ -50,7 +50,8 @@ export class Session {
   overlay = windows && preference('squadhub.overlay') === 'true'
   manualMode = windows && preference('squadhub.gameMode') === 'true'
   autoGames = windows && preference('squadhub.autoGames') === 'true'
-  games = preference('squadhub.games') || defaultGames.join(', ')
+  games = preference('squadhub.games') ?? defaultGames.join(', ')
+  excludedGames = preference('squadhub.excludedGames') || ''
   private gameListener?: UnlistenFn
   private detected = false
   private gameChanges = Promise.resolve()
@@ -63,10 +64,11 @@ export class Session {
     this.syncOverlay()
     this.applyGameMode()
   }
-  configureGames(enabled: boolean, names: string) {
+  configureGames(enabled: boolean, names: string, omit = this.excludedGames) {
     const change = this.gameChanges.then(async () => {
       if (!windows || this.closed) return
-      const games = enabled ? parseGames(names) : []
+      const games = enabled && names.trim() ? parseGames(names) : []
+      const excluded = enabled && omit.trim() ? parseGames(omit) : []
       if (!this.gameListener && enabled) {
         this.gameListener = await listen<boolean>('squad-game', ({ payload }) => {
           if (this.autoGames) this.onGame(payload)
@@ -76,7 +78,7 @@ export class Session {
       this.autoGames = enabled
       this.onGame(false)
       try {
-        await invoke('watch_games', { games })
+        await invoke('watch_games', { games, excluded, enabled })
       } catch (e) {
         this.autoGames = false
         preference('squadhub.autoGames', 'false')
@@ -87,12 +89,19 @@ export class Session {
       if (enabled) {
         this.games = games.join(', ')
         preference('squadhub.games', this.games)
+        this.excludedGames = excluded.join(', ')
+        preference('squadhub.excludedGames', this.excludedGames)
       }
       preference('squadhub.autoGames', String(enabled))
       this.refresh()
     })
     this.gameChanges = change.catch(() => {})
     return change
+  }
+  async scanInstalledGames() {
+    const result = await invoke<{ steam: number; epic: number; skipped: number }>('scan_installed_games')
+    if (!this.closed && this.autoGames) await this.configureGames(true, this.games)
+    return result
   }
   private background = false
   get saving() {

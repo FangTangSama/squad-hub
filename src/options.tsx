@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core'
+import { message } from './files'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Keyboard, LockKeyhole, Play, Trash2, Volume2, X } from 'lucide-react'
 import { chimes, groups, type Effects, type Group } from './cues'
@@ -175,37 +177,67 @@ function Shortcuts({ keys }: { keys: Hotkeys }) {
 
 function GameDetection({ session }: { session: Session }) {
   const [names, setNames] = useState(session.games)
+  const [excluded, setExcluded] = useState(session.excludedGames)
+  const [counts, setCounts] = useState<{ steam: number; epic: number; skipped: number }>()
+  const [scanning, setScanning] = useState(false)
+  useEffect(() => {
+    // Reads our cache metadata only. Never call the scan command from an effect.
+    void invoke<{ steam: number; epic: number; skipped: number }>('game_scan_counts').then(setCounts).catch(() => {})
+  }, [session])
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
   async function save(enabled: boolean) {
     wait(true)
     fail('')
     try {
-      await session.configureGames(enabled, names)
+      await session.configureGames(enabled, names, excluded)
       setNames(session.games)
+      setExcluded(session.excludedGames)
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e))
     } finally {
       wait(false)
     }
   }
+  async function scan() {
+    if (scanning || busy) return
+    setScanning(true)
+    fail('')
+    try {
+      setCounts(await session.scanInstalledGames())
+    } catch (e) {
+      fail(typeof e === 'string' ? e : message(e))
+    } finally {
+      setScanning(false)
+    }
+  }
   return (
     <>
       <div className="line setting">
         <strong>自动识别游戏</strong>
-        <Switch label="自动识别游戏" active={session.autoGames} disabled={busy}
+        <Switch label="自动识别游戏" active={session.autoGames} disabled={busy || scanning}
           change={() => void save(!session.autoGames)} />
       </div>
-      <p>匹配前台游戏时自动启用悬浮窗和游戏模式。切走后沿用上方手动开关。只在本机比对程序名。</p>
+      <p>匹配前台游戏时自动启用悬浮窗和游戏模式；切走后恢复上方手动设置。战网和拳头的已支持游戏无需扫描。</p>
+      <div className="gameList">
+        <p>Steam／Epic 只在点击时读取本机安装清单，更新缓存；不会启动游戏或上传路径。</p>
+        <button type="button" disabled={busy || scanning} onClick={() => void scan()}>{scanning ? '扫描中…' : '扫描已安装游戏'}</button>
+        {counts && <p role="status">缓存清单：Steam {counts.steam} 项，Epic {counts.epic} 项，略过 {counts.skipped} 项</p>}
+      </div>
       {session.autoGames && (
-        <label className="gameList">
-          游戏程序名，用逗号或换行分隔
-          <textarea aria-label="游戏程序名" rows={3} value={names} disabled={busy}
-            onChange={(e) => setNames(e.currentTarget.value)} />
-          <button type="button" disabled={busy || names === session.games} onClick={() => void save(true)}>
+        <div className="gameList">
+          <label>手动补充游戏程序名，用逗号或换行分隔
+            <textarea aria-label="游戏程序名" rows={3} value={names} disabled={busy || scanning}
+              onChange={(e) => setNames(e.currentTarget.value)} />
+          </label>
+          <label>排除程序名（优先于所有匹配）
+            <textarea aria-label="排除程序名" rows={2} value={excluded} disabled={busy || scanning}
+              onChange={(e) => setExcluded(e.currentTarget.value)} />
+          </label>
+          <button type="button" disabled={busy || scanning || (names === session.games && excluded === session.excludedGames)} onClick={() => void save(true)}>
             保存游戏列表
           </button>
-        </label>
+        </div>
       )}
       {error && <p role="alert" className="error">{error}</p>}
     </>

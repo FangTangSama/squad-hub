@@ -61,7 +61,13 @@ python deploy/owner_package.py https://your-hub.ts.net release/0.5.1/SquadHub-0.
 
 在「用户设置 → 本机」手动开启，默认关闭。SquadHub 失去焦点或最小化时会暂停接收正在观看的直播视频，暂时卸下本机画面预览，停止播放器统计、界面动画、路径查询和文件列表自动刷新。队友语音、正在收听的直播声音、自己的麦克风和对外直播保持原状态。切回后自动恢复所选直播画面。聊天视频暂停后需要手动继续。
 
-「自动识别游戏」默认关闭。打开后在下方编辑本机游戏程序列表，填实际运行的 `.exe` 文件名，用逗号或换行分隔，点「保存游戏列表」。前台程序匹配时自动开启说话悬浮窗和游戏模式，切到其他程序后恢复手动设置。只比对文件名，路径和窗口标题不会发送给队友。不同目录下同名程序都会匹配，程序读不到时按未匹配处理。
+「自动识别游戏」默认关闭。打开后前台程序匹配才会自动启用说话悬浮窗和游戏模式，切走会恢复手动设置。程序读不到时按未匹配处理。本地开发版新增：
+
+* **Steam／Epic：只手动扫描。** 在「用户设置 → 本机」点「扫描已安装游戏」，只读取 Steam 库清单、已安装 ACF 和 Epic 的本地安装清单。扫描支持多个 Steam 库和 Epic 清单内的多个安装位置，不启动游戏、不遍历整盘、不读游戏二进制。前台切换只匹配上次缓存；安装、卸载或搬迁后需再按一次按钮。启动、定时器、文件监听均不触发扫描。
+* **战网／拳头：不用扫描。** 内置匹配少量已识别的本体，包含《守望先锋》《暗黑破坏神 IV》《魔兽世界》及怀旧服、《星际争霸 II》、部分《使命召唤》HQ、VALORANT、《英雄联盟》及部分其他 Riot PC 客户端；新发行变体或不典型安装不能保证覆盖。Steam 未列明的游戏只在安装名与本体文件名相符时识别；Epic 跳过明确是启动器、未完成安装和不安全的路径。可以用「手动补充游戏程序名」填实际的 `.exe`，排除项比自动和手动匹配优先。启动器、更新器和常见误触发工具不自动识别。
+* 安装路径只留在本机应用缓存，界面仅显示扫描计数；不上传路径、进程、窗口标题或安装列表，也不向队友显示游戏名。此处尚未实现游戏状态分享。
+
+开发验证可运行 `cargo test --locked --offline --manifest-path src-tauri/Cargo.toml games -- --nocapture`（Windows）。夹具在临时目录构造清单和路径，不启动游戏。安装格式参考 [Steamworks 应用清单](https://partner.steamgames.com/doc/sdk/uploading?language=english)、[Epic 本地清单目录](https://dev.epicgames.com/documentation/en-us/unreal-engine/multiple-launcher-unreal-engine-installs)、[Epic Fortnite 本体路径](https://www.epicgames.com/help/c-32735058/c-37477814/a10628872)、[Riot 游戏程序](https://support.riotgames.com/en-us/riot/security/configure-your-firewall/) 和 [英雄联盟本体](https://support.riotgames.com/en-us/league-of-legends/connectivity/league-of-legends-not-launching-after-champion-selection)。
 
 开发者可在隔离 Windows 测试环境设置 `SQUAD_OVERLAY_TEST=1`，按下文准备回环服务和桌面程序后单独运行 `node tests/desktop.mjs`。测试用模拟麦克风、摄像头和短暂显示的测试窗体验证悬浮窗、托盘恢复及游戏识别。结束后清除该环境变量。实际独占全屏、帧时间和资源节省幅度仍需真人游戏测试。
 
