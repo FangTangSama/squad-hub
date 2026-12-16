@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -41,14 +42,17 @@ type config struct {
 }
 type hub struct {
 	config
-	dir      string
-	release  string
-	db       *sql.DB
-	locks    [64]sync.Mutex
-	channels channelState
-	roles    roleState
-	updates  rollout
-	boot     string
+	dir        string
+	release    string
+	db         *sql.DB
+	locks      [64]sync.Mutex
+	channels   channelState
+	roles      roleState
+	membership membership
+	rtc        map[string]map[uint64]context.CancelFunc
+	rtcID      uint64
+	updates    rollout
+	boot       string
 }
 
 func random(n int) string {
@@ -142,7 +146,13 @@ func loadHub(dir string) (*hub, error) {
 		e = h.initChannels()
 	}
 	if e == nil {
+		e = h.loadMembers()
+	}
+	if e == nil {
 		e = h.loadRoles()
+	}
+	if e == nil && h.Members[h.Owner] == "" {
+		e = errors.New("no active owner")
 	}
 	if e != nil {
 		h.db.Close()
@@ -173,7 +183,7 @@ func (h *hub) token(user, room string, role roomRole) string {
 	if role == speaker {
 		grant["canPublishSources"] = []string{"microphone", "screen_share", "screen_share_audio", "camera"}
 	}
-	body, _ := json.Marshal(map[string]any{"iss": h.Key, "sub": user, "name": user, "nbf": now - 10, "exp": now + 600, "video": grant})
+	body, _ := json.Marshal(map[string]any{"iss": h.Key, "epoch": h.voiceEpoch(h.Members[user]), "sub": user, "name": user, "nbf": now - 10, "exp": now + 600, "video": grant})
 	unsigned := b64.EncodeToString([]byte("{\"alg\":\"HS256\",\"typ\":\"JWT\"}")) + "." + b64.EncodeToString(body)
 	return unsigned + "." + mac(h.Secret, unsigned)
 }
@@ -183,11 +193,13 @@ type memberHandler func(http.ResponseWriter, *http.Request, string)
 func (h *hub) auth(fn memberHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var username string
+		h.channels.Lock()
 		for name, key := range h.Members {
 			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+key)) == 1 {
 				username = name
 			}
 		}
+		h.channels.Unlock()
 		if username == "" {
 			http.Error(w, "成员密钥无效", 401)
 			return
@@ -200,14 +212,15 @@ func (h *hub) routes() http.Handler {
 	m.HandleFunc("POST /api/join", h.auth(func(w http.ResponseWriter, r *http.Request, user string) {
 		h.channels.Lock()
 		defer h.channels.Unlock()
-		names := []string{}
-		for name := range h.Members {
-			names = append(names, name)
+		if !h.requestKey(r, user) {
+			http.Error(w, "成员密钥无效", 401)
+			return
 		}
-		slices.Sort(names)
+		names := h.memberNames()
 		respond(w, map[string]any{"serverVersion": serverVersion, "boot": h.boot, "minClient": minClient, "user": user, "members": names, "token": h.token(user, "squad", speaker),
 			"busToken": h.token(user, "squad-files", signalling), "owner": user == h.Owner, "storage": h.available()})
 	}))
+	m.HandleFunc("POST /api/members", h.auth(h.manageMember))
 	m.HandleFunc("POST /api/roles", h.auth(h.setRole))
 	h.channelRoutes(m)
 	h.updateRoutes(m)
@@ -221,8 +234,8 @@ func (h *hub) routes() http.Handler {
 	m.HandleFunc("GET /media/{id}", h.fileRequest(h.media))
 	up, _ := url.Parse("http://127.0.0.1:7880")
 	proxy := httputil.NewSingleHostReverseProxy(up)
-	m.Handle("/rtc", proxy)
-	m.Handle("/rtc/", proxy)
+	m.Handle("/rtc", h.guardRTC(proxy))
+	m.Handle("/rtc/", h.guardRTC(proxy))
 	web, _ := fs.Sub(frontend, "web")
 	m.Handle("/", http.FileServerFS(web))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

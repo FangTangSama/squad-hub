@@ -29,7 +29,7 @@ type VoiceMove = {
   id: string; actor: string; source: string; sourceVersion: number
   destination: string; destinationVersion: number; sid: string
 }
-type Directory = { move?: VoiceMove; roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
+type Directory = { roster?: string[]; move?: VoiceMove; roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
 
 export class Session {
   // This room never carries media. File signalling and presence survive voice switches.
@@ -246,6 +246,7 @@ export class Session {
   }
   private directory(d: Directory) {
     this.checkVersion(d.serverVersion)
+    if (d.roster) this.profile.members = d.roster
     this.profile.roles = d.roles
     if (d.roles) this.profile.owner = d.roles.owner === this.profile.user
     this.channels = d.channels

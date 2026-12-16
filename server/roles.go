@@ -69,6 +69,7 @@ func (h *hub) roleView(user string) map[string]any {
 	if user == h.Owner {
 		v["admins"] = h.roles.Admins
 		v["movers"] = h.roles.Movers
+		v["manageMembers"] = true
 	}
 	return v
 }
@@ -83,7 +84,7 @@ func (h *hub) setRole(w http.ResponseWriter, r *http.Request, user string) {
 	}
 	h.channels.Lock()
 	defer h.channels.Unlock()
-	if user == "" || user != h.Owner {
+	if !h.requestKey(r, user) || user != h.Owner {
 		http.Error(w, "只有现任房主可以操作", 403)
 		return
 	}

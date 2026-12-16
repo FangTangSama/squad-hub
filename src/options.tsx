@@ -6,6 +6,7 @@ import { windows } from './audio'
 import { actions, labels, defaults, keyName, type Action, type Hotkeys } from './keys'
 import type { Session } from './account'
 import { RoleSettings } from './roles'
+import { MemberSettings } from './members'
 import { ClientUpdate, ServerUpdate } from './updates'
 
 export function Modal({
@@ -325,6 +326,7 @@ export function Settings({
             </>
           )}
           {profile.roles && <RoleSettings session={session} />}
+          {profile.owner && profile.roles?.manageMembers && <MemberSettings session={session} /> }
           {session.profile.owner && <ServerUpdate session={session} />}
           <label className="line setting">
             <strong>直播优先</strong>

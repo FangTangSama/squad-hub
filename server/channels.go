@@ -162,6 +162,10 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		s.Lock()
 	}
 	defer s.Unlock()
+	if !h.requestKey(r, user) {
+		http.Error(w, "成员密钥无效", 401)
+		return
+	}
 	rows, e := h.db.Query(channelFields+" ORDER BY c.rowid", user)
 	if e != nil {
 		http.Error(w, "读取频道列表失败", 500)
@@ -194,7 +198,7 @@ func (h *hub) directory(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "读取频道失败", 500)
 		return
 	}
-	result := map[string]any{"serverVersion": serverVersion, "revision": s.revision, "channels": list, "roles": h.roleView(user)}
+	result := map[string]any{"serverVersion": serverVersion, "revision": s.revision, "channels": list, "roles": h.roleView(user), "roster": h.memberNames()}
 	if m, ok := h.pendingMove(user); ok {
 		result["move"] = m
 	}
@@ -211,6 +215,10 @@ func voiceRoom(c channel) string {
 func (h *hub) voiceToken(w http.ResponseWriter, r *http.Request, user string) {
 	h.channels.Lock()
 	defer h.channels.Unlock()
+	if !h.requestKey(r, user) {
+		http.Error(w, "成员密钥无效", 401)
+		return
+	}
 	c, ok := h.permitted(w, r, user, "voice")
 	if !ok {
 		return

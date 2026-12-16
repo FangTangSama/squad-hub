@@ -57,6 +57,7 @@ func (h *hub) moveMember(w http.ResponseWriter, r *http.Request, user string) {
 	s := &h.channels
 	s.Lock()
 	source, ok := h.moveSource(m)
+	ok = ok && h.requestKey(r, user)
 	s.Unlock()
 	if !ok {
 		http.Error(w, "没有移动权限或频道已变更", 403)
@@ -71,7 +72,7 @@ func (h *hub) moveMember(w http.ResponseWriter, r *http.Request, user string) {
 	}
 	s.Lock()
 	defer s.Unlock()
-	if _, ok = h.moveSource(m); !ok || sid == "" {
+	if _, ok = h.moveSource(m); !ok || !h.requestKey(r, user) || sid == "" {
 		http.Error(w, "频道或成员语音状态已变更", 409)
 		return
 	}

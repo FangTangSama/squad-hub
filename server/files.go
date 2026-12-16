@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -77,9 +78,12 @@ func (h *hub) create(w http.ResponseWriter, r *http.Request, user string) {
 		meta[key] = string(data)
 	}
 	name, to, digest := meta["filename"], meta["recipient"], meta["sha256"]
+	h.channels.Lock()
+	memberExists := h.Members[to] != ""
+	h.channels.Unlock()
 	size, e := strconv.ParseInt(r.Header.Get("Upload-Length"), 10, 64)
 	hash, err := hex.DecodeString(digest)
-	if e != nil || size < 0 || err != nil || len(hash) != 32 || h.Members[to] == "" || to == user || name == "" || len(name) > 512 || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+	if e != nil || size < 0 || err != nil || len(hash) != 32 || !memberExists || to == user || name == "" || len(name) > 512 || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		http.Error(w, "文件名、收件人或校验值无效", 400)
 		return
 	}
@@ -227,14 +231,29 @@ func (h *hub) ticket(w http.ResponseWriter, r *http.Request, user string) {
 		http.NotFound(w, r)
 		return
 	}
+	h.channels.Lock()
+	if !h.requestKey(r, user) {
+		h.channels.Unlock()
+		http.Error(w, "成员密钥无效", 401)
+		return
+	}
 	expiry := fmt.Sprint(time.Now().Add(4 * time.Hour).Unix())
-	respond(w, map[string]string{"path": "/media/" + v.ID + "?until=" + expiry + "&sig=" + mac(h.Secret, "media:"+v.ID+":"+expiry)})
+	q := url.Values{"until": {expiry}, "by": {user}, "sig": {h.mediaSignature(v.ID, expiry, h.Members[user])}}
+	h.channels.Unlock()
+	respond(w, map[string]string{"path": "/media/" + v.ID + "?" + q.Encode()})
+}
+func (h *hub) mediaSignature(id, until, key string) string {
+	return mac(h.Secret, "media:"+id+":"+until+":"+key)
 }
 func (h *hub) media(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	until := r.URL.Query().Get("until")
 	t, e := strconv.ParseInt(until, 10, 64)
-	if e != nil || t <= time.Now().Unix() || !hmac.Equal([]byte(r.URL.Query().Get("sig")), []byte(mac(h.Secret, "media:"+id+":"+until))) {
+	h.channels.Lock()
+	key := h.Members[r.URL.Query().Get("by")]
+	valid := key != "" && hmac.Equal([]byte(r.URL.Query().Get("sig")), []byte(h.mediaSignature(id, until, key)))
+	h.channels.Unlock()
+	if e != nil || t <= time.Now().Unix() || !valid {
 		http.Error(w, "链接过期或无效", 403)
 		return
 	}
