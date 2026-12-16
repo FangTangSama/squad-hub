@@ -51,7 +51,8 @@ type config struct {
 	Key, Secret, Storage, Volume string
 	Owner                        string
 	Members                      map[string]string
-	MemberLimit                  int `json:"MemberLimit,omitempty"`
+	Overload                     overloadConfig `json:"Overload,omitempty"`
+	MemberLimit                  int            `json:"MemberLimit,omitempty"`
 }
 type hub struct {
 	config
@@ -65,6 +66,7 @@ type hub struct {
 	rtc        map[string]map[uint64]context.CancelFunc
 	rtcID      uint64
 	updates    rollout
+	overload   overloadState
 	boot       string
 }
 
@@ -153,6 +155,9 @@ func loadHub(dir string) (*hub, error) {
 	if len(h.Secret) < 32 || len(h.Key) < 8 || len(h.Volume) < 16 || len(h.Members) == 0 {
 		return nil, errors.New("invalid config")
 	}
+	if err := h.Overload.validate(); err != nil {
+		return nil, err
+	}
 	if h.MemberLimit == 0 {
 		h.MemberLimit = defaultMemberLimit
 	}
@@ -212,7 +217,11 @@ func (h *hub) token(user, room string, role roomRole) string {
 	now := time.Now().Unix()
 	grant := map[string]any{"room": room, "roomJoin": true, "canPublish": role == speaker, "canSubscribe": role != signalling, "canPublishData": role != audience, "canUpdateOwnMetadata": role == signalling}
 	if role == speaker {
-		grant["canPublishSources"] = []string{"microphone", "screen_share", "screen_share_audio", "camera"}
+		if h.Overload.Mode == "protect" && h.overload.blocked(time.Now()) {
+			grant["canPublishSources"] = []string{"microphone", "screen_share_audio"}
+		} else {
+			grant["canPublishSources"] = []string{"microphone", "screen_share", "screen_share_audio", "camera"}
+		}
 	}
 	body, _ := json.Marshal(map[string]any{"iss": h.Key, "epoch": h.voiceEpoch(h.Members[user]), "sub": user, "name": user, "nbf": now - 10, "exp": now + 600, "video": grant})
 	unsigned := b64.EncodeToString([]byte("{\"alg\":\"HS256\",\"typ\":\"JWT\"}")) + "." + b64.EncodeToString(body)
@@ -260,6 +269,7 @@ func (h *hub) routes() http.Handler {
 	m.HandleFunc("POST /api/profile/avatar", h.auth(h.changeAvatar))
 	m.HandleFunc("DELETE /api/profile/avatar", h.auth(h.changeAvatar))
 	m.HandleFunc("GET /api/profile/avatar/{member}/{revision}", h.auth(h.readAvatar))
+	m.HandleFunc("GET /api/overload", h.auth(h.overloadStatus))
 	m.HandleFunc("POST /api/roles", h.auth(h.setRole))
 	h.channelRoutes(m)
 	h.updateRoutes(m)
@@ -344,6 +354,9 @@ func main() {
 	h.release = *release
 	if h.release != "" {
 		go h.scheduleUpdates()
+	}
+	if h.Overload.enabled() {
+		go h.monitorOverload()
 	}
 	go runDailyBackups(h.dir)
 	srv := http.Server{Addr: *addr, Handler: h.routes(), ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}

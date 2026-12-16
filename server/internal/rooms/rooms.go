@@ -3,6 +3,7 @@ package rooms
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -30,30 +31,36 @@ func ReadJSON(req *http.Request, out any) error {
 }
 
 // Authenticate against the local LiveKit API without forwarding credentials.
-func roomQuery(dir, room string, out any) error {
+func roomRPC(ctx context.Context, dir, room, method string, input map[string]any, out any) error {
 	var cfg struct{ Key, Secret string }
 	data, err := os.ReadFile(filepath.Join(dir, "hub.json"))
 	if err != nil || json.Unmarshal(data, &cfg) != nil || cfg.Key == "" || cfg.Secret == "" {
 		return errors.New("missing local LiveKit configuration")
 	}
-	method := "ListRooms"
 	grant := map[string]any{"roomList": true}
-	body := []byte("{}")
 	if room != "" {
-		method = "ListParticipants"
 		grant = map[string]any{"roomAdmin": true, "room": room}
-		body, _ = json.Marshal(map[string]string{"room": room})
+		input["room"] = room
 	}
+	body, _ := json.Marshal(input)
 	now := time.Now().Unix()
 	payload, _ := json.Marshal(map[string]any{"iss": cfg.Key, "sub": "squadhub-launcher", "nbf": now - 5, "exp": now + 30, "video": grant})
 	enc := base64.RawURLEncoding.EncodeToString
 	token := enc([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + enc(payload)
 	mac := hmac.New(sha256.New, []byte(cfg.Secret))
 	mac.Write([]byte(token))
-	req, _ := http.NewRequest("POST", "http://127.0.0.1:7880/twirp/livekit.RoomService/"+method, bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, "POST", "http://127.0.0.1:7880/twirp/livekit.RoomService/"+method, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token+"."+enc(mac.Sum(nil)))
 	req.Header.Set("Content-Type", "application/json")
 	return ReadJSON(req, out)
+}
+
+func roomQuery(dir, room string, out any) error {
+	method := "ListRooms"
+	if room != "" {
+		method = "ListParticipants"
+	}
+	return roomRPC(context.Background(), dir, room, method, map[string]any{}, out)
 }
 
 type Activity struct {
@@ -66,7 +73,7 @@ type Activity struct {
 type participant struct {
 	Identity string
 	Sid      string
-	Tracks   []struct{ Source any }
+	Tracks   []roomTrack
 }
 
 // ParticipantSID identifies this specific voice connection, not a later rejoin.
