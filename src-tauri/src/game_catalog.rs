@@ -143,7 +143,7 @@ fn epic_rule(doc:&str)->Option<Rule>{
  let root=Path::new(v["InstallLocation"].as_str()?);
  // Epic documents the retail game binary separately from its launcher.
  if v["AppName"].as_str()==Some("Fortnite") || v["DisplayName"].as_str()==Some("Fortnite"){
-     return descriptor(root,vec![r"ortnitegameinaries\win64ortniteclient-win64-shipping.exe".into()]);
+     return descriptor(root,vec![r"\fortnitegame\binaries\win64\fortniteclient-win64-shipping.exe".into()]);
  }
  let launch=PathBuf::from(v["LaunchExecutable"].as_str()?.replace('/',"\\"));
  if !launch.components().all(|c| matches!(c,Component::Normal(_))) {return None;}
