@@ -25,7 +25,11 @@ export type Channel = {
   listeners?: string[]
   listenOnly: boolean
 }
-type Directory = { roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
+type VoiceMove = {
+  id: string; actor: string; source: string; sourceVersion: number
+  destination: string; destinationVersion: number; sid: string
+}
+type Directory = { move?: VoiceMove; roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
 
 export class Session {
   // This room never carries media. File signalling and presence survive voice switches.
@@ -257,7 +261,19 @@ export class Session {
       }
     }
     this.checkVoice()
+    const m = d.move
+    if (m && this.inSource(m)) {
+      const target = this.channels.find(c => c.id === m.destination && c.version === m.destinationVersion)
+      if (target) void this.move(target.id, undefined, m).then(ok => {
+        if (ok) this.notice(m.actor + ' 把你移到了「' + target.name + '」')
+      })
+    }
     this.refresh()
+  }
+  private inSource(m: VoiceMove) {
+    return this.voiceId === m.source && this.voiceVersion === m.sourceVersion &&
+      this.voice.room.state === ConnectionState.Connected && !this.voice.closed &&
+      this.voice.room.localParticipant.sid === m.sid
   }
   private checkVoice() {
     this.syncOverlay()
@@ -402,7 +418,30 @@ export class Session {
     }
     if (!this.closed) this.updateTimer = window.setTimeout(() => void this.poll(), delay)
   }
-  async move(id: string, firstToken?: string) {
+  voiceLocation(id: string) {
+    if (id === this.profile.user || this.voice.room.remoteParticipants.has(id)) return this.voiceId
+    const attr = this.bus.remoteParticipants.get(id)?.attributes.voice
+    return this.channels.find(c => c.id === attr && c.kind === 'voice' && !c.private && c.id !== this.voiceId)?.id ?? ''
+  }
+  moveTargets(id: string, source: string) {
+    if (!this.profile.roles?.canMove || id === this.profile.user || !source || this.voiceLocation(id) !== source) return []
+    return this.channels.filter(c => c.kind === 'voice' && c.id !== source &&
+      (!c.private || !c.members || c.members.includes(id) || this.profile.roles?.owner === id))
+  }
+  async moveMember(target: string, source: string, destination: string) {
+    const from = this.channels.find(c => c.id === source)
+    const to = this.moveTargets(target, source).find(c => c.id === destination)
+    if (!from || !to) return this.notice('频道或成员语音状态已变更')
+    try {
+      await this.api.json('/' + destination + '/move', 'POST', {
+        target, source, sourceVersion: from.version, destinationVersion: to.version,
+      })
+      this.notice('已请求将 ' + target + ' 移到「' + to.name + '」')
+    } catch (e) {
+      this.notice('未能移动成员 · ' + message(e))
+    }
+  }
+  async move(id: string, firstToken?: string, command?: VoiceMove) {
     if (this.installing || this.switching || this.closed || (id === this.voiceId && !this.voice.closed)) return false
     const target = this.channels.find((c) => c.kind === 'voice' && c.id === id)
     if (id && !target) return false
@@ -416,11 +455,11 @@ export class Session {
         ? { token: firstToken, version: 1, listenOnly: false }
         : id
           ? await this.api.json<{ token: string; version: number; listenOnly: boolean }>(
-              '/' + id + '/join',
+              '/' + id + '/join' + (command ? '?move=' + encodeURIComponent(command.id) : ''),
               'POST',
             )
           : undefined
-      if (this.closed) return false
+      if (this.closed || (command && !this.inSource(command))) return false
       if (grant && this.channels.find((c) => c.id === id)?.version !== grant.version)
         throw Error('频道刚刚更新，请重试')
       this.voiceId = ''

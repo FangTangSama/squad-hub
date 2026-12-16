@@ -25,6 +25,23 @@
   color: var(--soft);
   position: relative;
 }
+.person[draggable="true"] {
+  cursor: grab;
+}
+.moveMember {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 0;
+}
+.moveMember select {
+  max-width: 70%;
+}
+.channelRow.moveTarget {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
 .channelRow:hover {
   background: #ffffff09;
   color: #efeff7;

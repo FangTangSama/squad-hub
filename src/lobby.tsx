@@ -27,6 +27,7 @@ import type { Channel } from './session'
 import { keyName } from './keys'
 import { Avatar, Stars, Planet, theme } from './art'
 import { Modal } from './options'
+import { RoleSettings } from './roles'
 import { ClientUpdate } from './updates'
 
 export function Player({ v }: { v: Voice }) {
@@ -209,28 +210,35 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
   const all = session.bus.remoteParticipants
   const [showOffline, setOffline] = useState(true)
   const self = v.room.localParticipant
-  const here = session.voiceId ? [profile.user, ...profile.members.filter((n) => peers.has(n))] : []
+  const [drag, setDrag] = useState<{ id: string; source: string }>()
+  const [hover, setHover] = useState('')
+  const targets = drag ? session.moveTargets(drag.id, drag.source) : []
+  function clearDrag() {
+    setDrag(undefined)
+    setHover('')
+  }
   const online = [profile.user, ...profile.members.filter((n) => all.has(n) || peers.has(n))]
   const offline = profile.members.filter((n) => !online.includes(n))
   const connected = !!session.voiceId && v.room.state === ConnectionState.Connected
-  function location(id: string) {
-    if (here.includes(id)) return session.voiceId
-    if (id === profile.user) return ''
-    const attr = all.get(id)?.attributes.voice
-    return (
-      session.channels.find(
-        (c) => c.id === attr && c.kind === 'voice' && !c.private && c.id !== session.voiceId,
-      )?.id ?? ''
-    )
-  }
+  const location = (id: string) => session.voiceLocation(id)
   function person(id: string) {
     const mine = id === profile.user,
       p = mine ? self : peers.get(id)
     const live = p && streamOf(p)
+    const source = location(id)
+    const movable = session.moveTargets(id, source).length > 0
     return (
       <div key={id} className={'member ' + (v.watching === id ? 'watching' : '')}>
         <button
           className={'person ' + (p?.isSpeaking && p.isMicrophoneEnabled ? 'talking' : '')}
+          draggable={movable}
+          onDragStart={e => {
+            if (!movable) return e.preventDefault()
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData('application/x-hubspace-member', 'voice')
+            setDrag({ id, source })
+          }}
+          onDragEnd={clearDrag}
           onClick={() => (mine ? settings('device') : edit(id))}
         >
           <span className="memberFace">
@@ -276,11 +284,28 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
             const joined = voice && session.voiceId === c.id
             const selected = voice ? joined && tab === 'voice' : tab === 'chat' && c.id === textId
             const unread = !voice && session.unread(c)
+            const droppable = targets.includes(c)
             return (
               <div key={c.id} className="channelGroup">
                 <div
+                  onDragOver={e => {
+                    if (!droppable) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                    setHover(c.id)
+                  }}
+                  onDragLeave={e => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHover('')
+                  }}
+                  onDrop={e => {
+                    if (!drag || !droppable) return
+                    e.preventDefault()
+                    clearDrag()
+                    void session.moveMember(drag.id, drag.source, c.id)
+                  }}
                   className={
                     'channelRow' +
+                    (droppable && hover === c.id ? ' moveTarget' : '') +
                     (selected ? ' selected' : '') +
                     (joined ? ' joined' : '') +
                     (unread ? ' unread' : '')
@@ -431,6 +456,8 @@ export function MemberPanel({
 }) {
   const { voice: v, profile } = session
   const online = session.bus.remoteParticipants.has(id)
+  const source = session.voiceLocation(id)
+  const targets = session.moveTargets(id, source)
   return (
     <Modal title="小队成员" close={close}>
       <div className="userLabel">
@@ -439,6 +466,18 @@ export function MemberPanel({
         <small>{online ? '在线' : '离线'}</small>
       </div>
       {online && <SignalBars session={session} id={id} detail />}
+      {targets.length > 0 && (
+        <label className="moveMember">移动到
+          <select aria-label={'移动 ' + id + ' 到'} value="" onChange={e => {
+            if (!e.target.value) return
+            void session.moveMember(id, source, e.target.value)
+            close()
+          }}>
+            <option value="" disabled>选择语音频道</option>
+            {targets.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+      )}
       {v.room.remoteParticipants.has(id) &&
         [false, true].map((game) => (
           <label className="volume" key={String(game)}>
@@ -458,6 +497,8 @@ export function MemberPanel({
             />
           </label>
         ))}
+      {profile.owner && profile.roles?.canMove && id !== profile.user &&
+        <RoleSettings key={id} session={session} member={id} />}
       <button className="primary full" onClick={send}>
         <Send />
         发文件
