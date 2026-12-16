@@ -31,6 +31,13 @@ type VoiceMove = {
   id: string; actor: string; source: string; sourceVersion: number
   destination: string; destinationVersion: number; sid: string
 }
+type VideoProtection = {
+  phase: 'off' | 'normal' | 'warning' | 'video-limited' | 'unknown'
+  notice?: string
+  affected?: boolean
+  rtpMbps?: number
+  mediaCPUCores?: number
+}
 type PublicGame = { title: string; sid: string }
 const knownGames = new Set(verifiedGames)
 const gamePollMs = 12000
@@ -61,6 +68,30 @@ export class Session {
   private gameStates: Record<string, PublicGame> = {}
   private gameStateAt = 0
   private gameTimer?: number
+  videoProtection?: VideoProtection
+  private videoProtectionTimer?: number
+  private videoProtectionNotice = ''
+  get videoLimited() { return this.videoProtection?.phase === 'video-limited' }
+  private async pollVideoProtection() {
+    if (this.closed) return
+    try {
+      const res = await this.api.request('/api/overload', 'GET', {}, undefined,
+        AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)]))
+      const next: VideoProtection = await res.json()
+      if (this.closed) return
+      if (next.notice && next.notice !== this.videoProtectionNotice) {
+        this.videoProtectionNotice = next.notice
+        this.notice(next.affected ? '服务端为保语音已暂停你的一路视频' : '服务端为保语音已暂停一路视频')
+      }
+      this.videoProtection = next
+    } catch {
+      this.videoProtection = { phase: 'unknown' }
+    }
+    if (!this.closed) {
+      this.refresh()
+      this.videoProtectionTimer = window.setTimeout(() => void this.pollVideoProtection(), 5000)
+    }
+  }
   private gameTitleListener?: UnlistenFn
   private gameListener?: UnlistenFn
   private gameWrite = Promise.resolve()
@@ -437,6 +468,7 @@ export class Session {
     void this.poll()
     void this.pollPaths()
     void this.pollGames()
+    if (this.profile.roles?.videoProtection) void this.pollVideoProtection()
     if (this.profile.boot) void this.pollMaintenance()
   }
   get previousRoom() {
@@ -651,6 +683,7 @@ export class Session {
     this.closed = true
     this.publishGame()
     clearTimeout(this.gameTimer)
+    clearTimeout(this.videoProtectionTimer)
     this.syncOverlay()
     this.endTransfer()
     clearTimeout(this.updateTimer)

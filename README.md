@@ -89,6 +89,14 @@ Windows「用户设置 → 本机」的「向队友显示游戏状态」默认�
 
 本地复测：`node --test tests/game-status.mjs` 使用回环 17473、合成 Windows 事件和临时 LiveKit 账号，不运行真实游戏或桌面端。
 
+## 服务器视频过载保护（开发版）
+
+默认关闭。安装包含此功能的版本后，由机主备份配置并在停止服务时选择是否启用。在 `livekit.yaml` 保持 `bind_addresses: ["127.0.0.1"]`，配置本机监听的 `prometheus.port`（不要透过 Tailscale Serve 或公网代理公开）；在 `hub.json` 的 `Overload` 对象填相同的 `MetricsPort`。先用 `Mode: "observe"` 只观察和告警，经过实机测量后再考虑 `"protect"`，`"off"` 或不设置即关闭。三个必填 Mbps 数字须满足 `0 < RecoverMbps < WarnMbps < LimitMbps`。读数为 LiveKit 出站 RTP（含重传），不是整机上行，不能把标称 400 Mbps 直接设成阈值。可选三个同样递增的 CPU 阈值 `RecoverCPUCores`、`WarnCPUCores`、`LimitCPUCores`，单位是 LiveKit 进程的 CPU 核等效占用，不是整台 Mac 的利用率。不需要 CPU 限制时三个都不填。
+
+每约 5 秒采样，连续 3 次高于告警值才提示降画质，保护模式连续 5 次达到限制值才把**新发的语音凭证**限制为麦克风和共享音频；历史凭证和已连接客户端不受全面的硬封禁。如果高压连续 8 次仍未缓解，只对当前认证会话中一条经二次核对的摄像头或屏幕视频轨做服务端静音，至少间隔 30 秒才再次处理。视频降画质提示是建议，不是服务端自动限制既有视频编码码率。静音视频轨不是断开人、关闭录制设备或禁止所有旧客户端重新发布。保留语音、现有音频、文字和连接；按当前策略，屏幕画面被静音时，共享音频仍可能继续播放。连续 6 次低于恢复阈值才解除限制，不自动恢复被静音的视频；仍使用受限凭证的成员需重新加入语音房才可开视频。指标缺失、过期或重启后计数器重置，不追加动作。
+
+房主可在「用户设置 → 本机 → 服务端视频保护」看出站 RTP 与 LiveKit CPU 测量；停播通知只到当事人和房主，不含私密房名或他人身份。临时复测使用 `node --test tests/overload.mjs`，回环 17476 及测试用 Prometheus 17991。测试以合成计数器而非实际压测驱动各阶段，并在本机 LiveKit 验证只静音摄像头视频；另设 `SQUAD_OVERLOAD_SCREEN=1`，通过合成浏览器标签页与生成音频验证屏幕共享，不需打开系统捕获选择器。本机已验证过载只静音屏幕视频，麦克风和共享音轨都仍在播放；新受限凭证可开麦，但发布屏幕视频会被拒。参考 [LiveKit 指标监听](https://github.com/livekit/livekit/blob/v1.14.0/pkg/service/server.go)、[出站 RTP 指标](https://raw.githubusercontent.com/livekit/livekit/v1.14.0/pkg/telemetry/prometheus/packets.go) 与 [轨道静音、参与者权限](https://docs.livekit.io/reference/other/roomservice-api/)。
+
 ## 0.4.2 更新策略
 
 **语音通话不用挂断。** 只要没有直播或文件传输，服务器就会在短暂预告后安装。语音会短暂中断，恢复后自动关麦回到原频道。仅文字聊天的成员不会被拉进语音。Windows 桌面程序本身仍由用户点按更新，通话时不能安装客户端。

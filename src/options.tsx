@@ -373,6 +373,12 @@ export function Settings({
           {profile.owner && profile.roles?.manageMembers && <MemberSettings session={session} /> }
           {profile.owner && profile.roles?.storageStatus && <StorageStatus session={session} />}
           {profile.owner && profile.roles?.offlineInventory && <OfflineInventory session={session} />}
+          {profile.owner && session.videoProtection && <details className="roleSettings">
+            <summary>服务端视频保护</summary>
+            {session.videoProtection.rtpMbps === undefined ? <p>暂无可用的实时媒体指标，不按旧数据执行新的视频干预。</p> :
+              <p>出站 RTP {session.videoProtection.rtpMbps.toFixed(1)} Mbps · LiveKit 进程 CPU {session.videoProtection.mediaCPUCores?.toFixed(2)} 核</p>}
+            <p>出站 RTP 不代表机器的全部上传流量。</p>
+          </details>}
           {session.profile.owner && <ServerUpdate session={session} />}
           <label className="line setting">
             <strong>直播优先</strong>

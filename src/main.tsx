@@ -195,6 +195,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
   const [sources, setSources] = useState<[number, string][]>([]),
     [pid, setPid] = useState(0)
   const showShare = () => {
+    if (session.videoLimited) return notice('服务端繁忙，暂不新开视频')
     setPid(windows ? -1 : 0)
     setSources([])
     setDialog('share')
@@ -214,7 +215,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     } else if (c.id === session.voiceId || (await session.move(c.id))) openTab('voice')
   }
   async function camera() {
-    if (cameraBusy) return
+    if (cameraBusy || (session.videoLimited && !v.camera)) return
     cameraLock(true)
     try {
       if (v.camera) await v.stopShare()
@@ -320,6 +321,12 @@ function Hub({ session, leave, forget, notice }: HubProps) {
         </>
       )}
       <section className="mainPane">
+        {session.videoProtection?.phase === 'warning' && <p className="videoProtection" role="status">
+          服务端视频压力持续偏高，请优先保留语音并减少直播画质或路数。
+        </p>}
+        {session.videoLimited && <p className="videoProtection" role="status">
+          服务端正在保护语音，暂不新开视频。恢复后如仍不能开播，请重新加入语音房。
+        </p>}
         <ServerCountdown session={session} />
         <header>
           <button
@@ -586,14 +593,14 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                     aria-label={v.camera ? '关闭摄像头' : '开启摄像头'}
                     data-tip={v.camera ? '关闭摄像头' : v.sharing ? '请先停止屏幕共享' : '开启摄像头'}
                     title={v.camera ? '关闭摄像头' : '开启摄像头'}
-                    disabled={cameraBusy || (v.sharing && !v.camera)}
+                    disabled={cameraBusy || (!v.camera && (v.sharing || session.videoLimited))}
                     onClick={() => void camera()}
                   >
                     <Video />
                   </button>
                   <button
                     className={'sendScreen ' + (v.sharing && !v.camera ? 'stop' : '')}
-                    disabled={cameraBusy || v.camera}
+                    disabled={cameraBusy || v.camera || (session.videoLimited && !v.sharing)}
                     title={v.camera ? '请先关闭摄像头' : v.sharing ? '停止共享' : '共享画面'}
                     onClick={() => (v.sharing ? void v.stopShare() : showShare())}
                   >
@@ -715,6 +722,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             className="primary full"
             onClick={() => {
               close()
+              if (session.videoLimited) return notice('服务端繁忙，暂不新开视频')
               void v.share(quality, sound, rate, pid).catch((e) => notice(message(e)))
             }}
           >
