@@ -10,13 +10,19 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 test(
   'Chrome screen tiers survive UDP congestion and recover with hysteresis',
-  { timeout: 190000, skip: process.env.SQUAD_QUALITY !== '1' },
+  { timeout: 225000, skip: process.env.SQUAD_QUALITY !== '1' },
   async (t) => {
     const ip = '127.0.0.1'
     const socket = createSocket('udp4')
     await new Promise((resolve) => socket.bind(0, ip, resolve))
+    const voice = process.env.SQUAD_WEAK_VOICE === '1'
+    const weakKbps = voice ? 240 : 190
     let ports,
       limited = false,
+      lossy = false,
+      uplink = 0,
+      dropped = 0,
+      queueDrops = 0,
       free = 0,
       closed = false
     t.after(() => {
@@ -29,12 +35,18 @@ test(
       const send = () => {
         if (!closed) socket.send(data, up ? ports[1] : ports[0], ip)
       }
-      if (!limited) return send()
+      if (!limited && !lossy) return send()
+      // Second weak phase: drop 1 in 12 upstream RTP/SRTP datagrams only.
+      // The RTP version bits distinguish media/control from STUN and DTLS.
+      if (lossy && up && (data[0] & 0xc0) === 0x80) {
+        uplink++
+        if (uplink % 12 === 0) { dropped++; return }
+      }
       let delay = 90
       if (up) {
         const now = performance.now()
-        if (free - now > 140) return
-        free = Math.max(now, free) + (data.length * 8) / 190
+        if (free - now > 140) { queueDrops++; return }
+        free = Math.max(now, free) + (data.length * 8) / (limited ? weakKbps : 700)
         delay += free - now
       }
       setTimeout(send, delay)
@@ -43,6 +55,8 @@ test(
       channel: 'chrome',
       headless: true,
       args: [
+        '--mute-audio',
+        '--disable-background-networking',
         '--use-fake-device-for-media-stream',
         '--use-fake-ui-for-media-stream',
         '--allow-loopback-in-peer-connection',
@@ -71,7 +85,7 @@ test(
       ports = [local, remote]
       return socket.address().port
     })
-    await page.evaluate(async () => {
+    await page.evaluate(async (voice) => {
       const media = await import('/screen')
       const canvas = document.createElement('canvas')
       canvas.width = 1299
@@ -102,11 +116,36 @@ test(
       video.autoplay = true
       video.muted = true
       document.body.append(video)
+      let source
+      let tone
+      if (voice) {
+        // Synthetic input only; never connect either signal to audio output.
+        source = new AudioContext()
+        const destination = source.createMediaStreamDestination()
+        tone = source.createOscillator()
+        tone.connect(destination)
+        tone.start()
+        await source.resume()
+        a.addTransceiver(destination.stream.getAudioTracks()[0], {
+          direction: 'sendonly', sendEncodings: [{ maxBitrate: 24000 }],
+        })
+      }
       const sizes = []
       video.onresize = () => {
         if (video.videoHeight) sizes.push([video.videoWidth, video.videoHeight])
       }
-      b.ontrack = (e) => (video.srcObject = new MediaStream([e.track]))
+      b.ontrack = (e) => {
+        const received = new MediaStream([e.track])
+        if (e.track.kind === 'video') video.srcObject = received
+        else if (voice) {
+          const sink = document.createElement('audio')
+          sink.autoplay = true
+          sink.muted = true
+          sink.srcObject = received
+          document.body.append(sink)
+          void sink.play()
+        }
+      }
       function loop(pc) {
         return new Promise((resolve, reject) => {
           pc.onicecandidate = ({ candidate: c }) => {
@@ -148,11 +187,18 @@ test(
       let bytes = 0
       window.measure = async () => {
         const stats = await sender.getStats()
-        const o = [...stats.values()].find((x) => x.type === 'outbound-rtp')
+        const o = [...stats.values()].find((x) => x.type === 'outbound-rtp' && x.kind === 'video')
         const pair = stats.get(stats.get(o?.transportId)?.selectedCandidatePairId)
         const kbps = Math.round((((o?.bytesSent || 0) - bytes) * 8) / 1e3)
         bytes = o?.bytesSent || 0
+        const recv = [...(await b.getStats()).values()]
+        const audio = recv.find(x => x.type === 'inbound-rtp' && x.kind === 'audio')
+        const decoded = recv.find(x => x.type === 'inbound-rtp' && x.kind === 'video')
         return {
+          state: a.connectionState + '/' + b.connectionState,
+          audio: audio && { packets: audio.packetsReceived, lost: audio.packetsLost,
+            concealed: audio.concealedSamples, samples: audio.totalSamplesReceived, jitter: Math.round(audio.jitter * 1000) },
+          frames: decoded?.framesDecoded,
           tier: stream.quality.current.height,
           recv: video.videoHeight,
           width: video.videoWidth,
@@ -170,13 +216,15 @@ test(
       window.finish = () => {
         clearInterval(timer)
         stream.close()
+        tone?.stop()
+        void source?.close()
         a.close()
         b.close()
         return { sizes, state: input.readyState }
       }
-    })
+    }, voice)
     const rows = []
-    // At 190 kbps a lost keyframe can leave the receiver showing its last
+    // On the constrained path a lost keyframe can leave the receiver showing its last
     // decoded frame. Keep the link constrained until it really decodes 360p.
     let restored
     for (let i = 0; i < 160; i++) {
@@ -188,6 +236,40 @@ test(
       if (limited && i >= 24 && row.warning && row.recv === 360) restored = i + 1
       if (i === 49) assert.ok(restored, 'no 360p frame received over the constrained link')
       if (restored && i >= restored + 30 && row.tier === 720 && row.recv === 720) break
+    }
+    if (voice) {
+      const extra = []
+      lossy = true
+      for (let i = 0; i < 14; i++) {
+        await sleep(1000)
+        extra.push(await page.evaluate(() => window.measure()))
+      }
+      lossy = false
+
+      const delta = (phase) => {
+        const start = phase[0], end = phase.at(-1)
+        return {
+          packets: end.audio.packets - start.audio.packets,
+          lost: end.audio.lost - start.audio.lost,
+          concealed: end.audio.concealed - start.audio.concealed,
+          samples: end.audio.samples - start.audio.samples,
+          frames: end.frames - start.frames,
+          maxJitterMs: Math.max(...phase.map(row => row.audio.jitter)),
+          rttMs: end.rtt,
+        }
+      }
+      assert.ok(dropped > 0)
+      assert.ok(rows.slice(5, restored).every(row => row.state === 'connected/connected'))
+      assert.ok(extra.every(row => row.state === 'connected/connected' && !row.failed))
+      assert.ok(delta(extra).packets > 200, 'audio RTP did not continue during loss')
+      assert.ok(delta(extra).samples > 100000, 'audio decode did not continue during loss')
+      assert.ok(delta(extra).frames > 30, 'video decode did not continue during loss')
+      assert.ok(rows[restored - 1].audio.packets > rows[5].audio.packets)
+      console.log('weak-network measurements', JSON.stringify({
+        constrained: delta(rows.slice(5, restored)),
+        recovery: delta(rows.slice(restored - 1)),
+        lossy: delta(extra), weakKbps, uplink, dropped, queueDrops,
+      }))
     }
     const { sizes, state } = await page.evaluate(() => window.finish())
     console.log('decoded sizes', JSON.stringify(sizes))
