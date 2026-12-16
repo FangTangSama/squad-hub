@@ -65,11 +65,19 @@ python deploy/owner_package.py https://your-hub.ts.net release/0.5.1/SquadHub-0.
 
 * **Steam／Epic：只手动扫描。** 在「用户设置 → 本机」点「扫描已安装游戏」，只读取 Steam 库清单、已安装 ACF 和 Epic 的本地安装清单。扫描支持多个 Steam 库和 Epic 清单内的多个安装位置，不启动游戏、不遍历整盘、不读游戏二进制。前台切换只匹配上次缓存；安装、卸载或搬迁后需再按一次按钮。启动、定时器、文件监听均不触发扫描。
 * **战网／拳头：不用扫描。** 内置匹配少量已识别的本体，包含《守望先锋》《暗黑破坏神 IV》《魔兽世界》及怀旧服、《星际争霸 II》、部分《使命召唤》HQ、VALORANT、《英雄联盟》及部分其他 Riot PC 客户端；新发行变体或不典型安装不能保证覆盖。Steam 未列明的游戏只在安装名与本体文件名相符时识别；Epic 跳过明确是启动器、未完成安装和不安全的路径。可以用「手动补充游戏程序名」填实际的 `.exe`，排除项比自动和手动匹配优先。启动器、更新器和常见误触发工具不自动识别。
-* 安装路径只留在本机应用缓存，界面仅显示扫描计数；不上传路径、进程、窗口标题或安装列表，也不向队友显示游戏名。此处尚未实现游戏状态分享。
+* 安装路径只留在本机应用缓存，扫描界面仅显示计数；不上传路径、进程名、PID、窗口标题或安装列表。
 
 开发验证可运行 `cargo test --locked --offline --manifest-path src-tauri/Cargo.toml games -- --nocapture`（Windows）。夹具在临时目录构造清单和路径，不启动游戏。安装格式参考 [Steamworks 应用清单](https://partner.steamgames.com/doc/sdk/uploading?language=english)、[Epic 本地清单目录](https://dev.epicgames.com/documentation/en-us/unreal-engine/multiple-launcher-unreal-engine-installs)、[Epic Fortnite 本体路径](https://www.epicgames.com/help/c-32735058/c-37477814/a10628872)、[Riot 游戏程序](https://support.riotgames.com/en-us/riot/security/configure-your-firewall/) 和 [英雄联盟本体](https://support.riotgames.com/en-us/league-of-legends/connectivity/league-of-legends-not-launching-after-champion-selection)。
 
 开发者可在隔离 Windows 测试环境设置 `SQUAD_OVERLAY_TEST=1`，按下文准备回环服务和桌面程序后单独运行 `node tests/desktop.mjs`。测试用模拟麦克风、摄像头和短暂显示的测试窗体验证悬浮窗、托盘恢复及游戏识别。结束后清除该环境变量。实际独占全屏、帧时间和资源节省幅度仍需真人游戏测试。
+
+## 游戏状态（开发版）
+
+Windows「用户设置 → 本机」的「向队友显示游戏状态」默认关闭。开启它和「自动识别游戏」后，小队在线成员可在列表中看到所支持的前台游戏名称。手填或未核实的程序仍可用于本机游戏模式，不会被分享；状态与语音房无关，不显示是否在私密频道或所在房间。
+
+切走游戏、关闭识别或关闭分享会清空状态。状态只对当前在线连接有效，服务器核对成员凭据、连接和标准游戏名，不保留历史；断连、密钥重置和移除成员都会使旧状态失效。队友正常约每 12 秒刷新，异常断开也不会长期残留。名称来自客户端识别，不是防作弊验证。
+
+本地复测：`node --test tests/game-status.mjs` 使用回环 17473、合成 Windows 事件和临时 LiveKit 账号，不运行真实游戏或桌面端。
 
 ## 0.4.2 更新策略
 

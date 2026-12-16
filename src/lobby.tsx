@@ -227,6 +227,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
     const live = p && streamOf(p)
     const source = location(id)
     const movable = session.moveTargets(id, source).length > 0
+    const game = session.gameFor(id)
     return (
       <div key={id} className={'member ' + (v.watching === id ? 'watching' : '')}>
         <button
@@ -247,6 +248,7 @@ export function Roster({ session, watch, edit, settings, choose, manage, tab, te
           </span>
           <b>{id}</b>
           {mine && <small>我</small>}
+          {game && <small className="currentGame" title={'正在玩：' + game}>{game}</small>}
           {mine && v.deaf && <Headphones />}
           {p && !p.isMicrophoneEnabled && <MicOff />}
         </button>

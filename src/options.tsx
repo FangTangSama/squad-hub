@@ -219,6 +219,14 @@ function GameDetection({ session }: { session: Session }) {
           change={() => void save(!session.autoGames)} />
       </div>
       <p>匹配前台游戏时自动启用悬浮窗和游戏模式；切走后恢复上方手动设置。战网和拳头的已支持游戏无需扫描。</p>
+      {session.profile.roles?.gameStatus && <>
+        <div className="line setting">
+          <strong>向队友显示游戏状态</strong>
+          <Switch label="向队友显示游戏状态" active={session.shareGame}
+            change={() => session.setGameSharing(!session.shareGame)} />
+        </div>
+        <p>打开自动识别后，只分享支持的前台游戏名称。切走、断线或关闭时不再显示。手填的未知游戏不会共享。</p>
+      </>}
       <div className="gameList">
         <p>Steam／Epic 只在点击时读取本机安装清单，更新缓存；不会启动游戏或上传路径。</p>
         <button type="button" disabled={busy || scanning} onClick={() => void scan()}>{scanning ? '扫描中…' : '扫描已安装游戏'}</button>

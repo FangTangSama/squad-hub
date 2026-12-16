@@ -215,6 +215,31 @@ pub fn counts(path:&Path)->Value{
  json!({"steam":data["steam"].as_u64().unwrap_or_default(),
  "epic":data["epic"].as_u64().unwrap_or_default(),"skipped":data["skipped"].as_u64().unwrap_or_default()})
 }
+/// Only well-known titles may be shared. Raw names from manifests or the manual
+/// list never leave native code. The server also checks the enumerated titles.
+pub fn share_title(path: &str, rules: &[Rule]) -> Option<&'static str> {
+ let path=path.replace('/',"\\").to_ascii_lowercase();
+ let exe=base(&path);
+ let title=match exe {
+   "overwatch.exe" => "Overwatch",
+   "diablo iv.exe" => "Diablo IV",
+   "wow.exe" => "World of Warcraft",
+   "wowclassic.exe" => "World of Warcraft Classic",
+   "sc2_x64.exe" if path.contains(r"\starcraft ii\versions\base") => "StarCraft II",
+   "valorant-win64-shipping.exe" if path.ends_with(r"\shootergame\binaries\win64\valorant-win64-shipping.exe") => "VALORANT",
+   "league of legends.exe" if path.ends_with(r"\game\league of legends.exe") => "League of Legends",
+   "lor.exe" if path.ends_with(r"\live\game\lor.exe") => "Legends of Runeterra",
+   "lion.exe" if path.ends_with(r"\2xko\live\lion.exe") => "2XKO",
+   "tftclient-win64-shipping.exe" if path.ends_with(r"\tft\binaries\win64\tftclient-win64-shipping.exe") => "Teamfight Tactics",
+   "cod.exe" | "cod22-cod.exe" | "cod25-cod.exe" if path.split('\\').any(|p|matches!(p,"call of duty"|"call of duty hq")) => "Call of Duty",
+   "cs2.exe" if path.ends_with(r"\game\bin\win64\cs2.exe") && matches(&path,&[],&[],rules) => "Counter-Strike 2",
+   "dota2.exe" if path.ends_with(r"\game\bin\win64\dota2.exe") && matches(&path,&[],&[],rules) => "Dota 2",
+   "fortniteclient-win64-shipping.exe" if matches(&path,&[],&[],rules) => "Fortnite",
+   _=>return None
+ };
+ Some(title)
+}
+
 pub fn matches(path:&str,manual:&[String], excluded:&[String],rules:&[Rule])->bool{
  let path=path.replace('/',"\\").to_ascii_lowercase();
  let exe=base(&path);
@@ -319,4 +344,23 @@ mod tests {
   }
   assert!(matches(r"C:\Unknown\Hand Picked.exe",&["Hand Picked.exe".into()],&[],&[]));
  }
+}
+
+#[test]
+fn games_shared_titles_are_canonical_and_ignore_manual_guesses() {
+ let canonical: Vec<String> = serde_json::from_str(include_str!("../../server/game_titles.json")).unwrap();
+ for (path,title) in [
+   (r"D:\Games\Overwatch\Overwatch.exe","Overwatch"),
+   (r"D:\Games\VALORANT\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe","VALORANT"),
+   (r"D:\Games\Call of Duty HQ\cod25\cod25-cod.exe","Call of Duty"),
+   (r"D:\Games\StarCraft II\Versions\Base123\SC2_x64.exe","StarCraft II"),
+ ] {
+   assert_eq!(share_title(path,&[]),Some(title));
+   assert!(canonical.iter().any(|n|n==title));
+ }
+ let file=r"D:\My Secret Folder\Custom Client.exe";
+ assert!(matches(file,&["Custom Client.exe".into()],&[],&[]));
+ assert_eq!(share_title(file,&[]),None);
+ assert_eq!(share_title(r"D:\Riot\RiotClientServices.exe",&[]),None);
+ assert_eq!(share_title(r"D:\Tools\cod.exe",&[]),None);
 }

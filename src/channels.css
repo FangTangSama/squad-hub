@@ -55,6 +55,7 @@
   display: block;
   opacity: .65;
 }
+.currentGame { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
 .channelRow:hover {
   background: #ffffff09;
   color: #efeff7;

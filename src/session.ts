@@ -10,6 +10,7 @@ import { API, type Profile, message, RequestError } from './files'
 import { Hotkeys } from './keys'
 import { desktop, Voice } from './room'
 import { version as webVersion } from '../package.json'
+import verifiedGames from '../server/game_titles.json'
 
 export type Channel = {
   id: string
@@ -30,6 +31,9 @@ type VoiceMove = {
   id: string; actor: string; source: string; sourceVersion: number
   destination: string; destinationVersion: number; sid: string
 }
+type PublicGame = { title: string; sid: string }
+const knownGames = new Set(verifiedGames)
+const gamePollMs = 12000
 type Directory = { roster?: string[]; move?: VoiceMove; roles?: Profile['roles']; serverVersion?: string; revision: string; channels: Channel[] }
 
 export class Session {
@@ -52,7 +56,15 @@ export class Session {
   autoGames = windows && preference('squadhub.autoGames') === 'true'
   games = preference('squadhub.games') ?? defaultGames.join(', ')
   excludedGames = preference('squadhub.excludedGames') || ''
+  shareGame = windows && preference('squadhub.shareGame') === 'true'
+  private nativeGame = ''
+  private gameStates: Record<string, PublicGame> = {}
+  private gameStateAt = 0
+  private gameTimer?: number
+  private gameTitleListener?: UnlistenFn
   private gameListener?: UnlistenFn
+  private gameWrite = Promise.resolve()
+  private gameIntent?: PublicGame
   private detected = false
   private gameChanges = Promise.resolve()
   get gameMode() {
@@ -64,6 +76,56 @@ export class Session {
     this.syncOverlay()
     this.applyGameMode()
   }
+  gameFor(user: string) {
+    if (user === this.profile.user && (!this.shareGame || !this.autoGames || !this.nativeGame)) return ''
+    if (!this.online || !this.profile.members.includes(user) || Date.now() - this.gameStateAt > 25000) return ''
+    const current = this.gameStates[user]
+    const sid = user === this.profile.user ? this.bus.localParticipant.sid : this.bus.remoteParticipants.get(user)?.sid
+    return current && current.sid === sid && knownGames.has(current.title) ? current.title : ''
+  }
+  setGameSharing(on: boolean) {
+    if (!windows || this.closed) return
+    this.shareGame = on
+    preference('squadhub.shareGame', String(on))
+    this.publishGame()
+    this.refresh()
+  }
+  private publishGame(renew = false) {
+    const title = !this.closed && this.online && this.autoGames && this.shareGame ? this.nativeGame : ''
+    const sid = title ? this.bus.localParticipant.sid : this.gameIntent?.sid
+    if (!this.profile.roles?.gameStatus || !sid) return
+    if (this.gameIntent?.title === title && this.gameIntent?.sid === sid && !renew) return
+    const message = { title, sid }
+    this.gameIntent = title ? message : undefined
+    this.gameWrite = this.gameWrite.then(async () => {
+      // An in-flight request is ordered before any clear, but don't send stale
+      // game titles queued during a rapid focus/account change.
+      if (title && (this.closed || this.gameIntent !== message)) return
+      await this.api.request('/api/game-status', 'POST', {},
+        new Blob([JSON.stringify(message)], { type: 'application/json' }), AbortSignal.timeout(5000))
+    }).catch(() => {})
+  }
+  private async pollGames() {
+    if (this.closed) return
+    try {
+      if (this.online && this.profile.roles?.gameStatus) {
+        this.publishGame(true)
+        const res = await this.api.request('/api/game-status', 'GET', {}, undefined,
+          AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)]))
+        const seen: Record<string, PublicGame> = await res.json()
+        this.gameStates = this.online ? seen : {}
+        this.gameStateAt = Date.now()
+      } else {
+        this.gameStates = {}
+      }
+    } catch {
+      this.gameStates = {}
+    }
+    if (!this.closed) {
+      this.refresh()
+      this.gameTimer = window.setTimeout(() => void this.pollGames(), gamePollMs)
+    }
+  }
   configureGames(enabled: boolean, names: string, omit = this.excludedGames) {
     const change = this.gameChanges.then(async () => {
       if (!windows || this.closed) return
@@ -74,8 +136,16 @@ export class Session {
           if (this.autoGames) this.onGame(payload)
         })
       }
+      if (!this.gameTitleListener && enabled) {
+        this.gameTitleListener = await listen<string | null>('squad-game-title', ({ payload }) => {
+          this.nativeGame = payload && knownGames.has(payload) ? payload : ''
+          this.publishGame()
+        })
+      }
       if (this.closed) return
       this.autoGames = enabled
+      this.nativeGame = ''
+      this.publishGame()
       this.onGame(false)
       try {
         await invoke('watch_games', { games, excluded, enabled })
@@ -166,8 +236,13 @@ export class Session {
       .on(RoomEvent.ParticipantAttributesChanged, refresh)
       .on(RoomEvent.ConnectionStateChanged, refresh)
       .on(RoomEvent.ConnectionQualityChanged, refresh)
-      .on(RoomEvent.Reconnected, () => this.announce())
+      .on(RoomEvent.Reconnected, () => {
+        this.announce()
+        this.publishGame()
+      })
       .on(RoomEvent.Reconnecting, () => {
+        this.gameStates = {}
+        this.publishGame()
         if (this.countdown && this.countdown.at - Date.now() < 15000) this.restart()
       })
       .on(RoomEvent.Disconnected, (reason) => {
@@ -324,6 +399,7 @@ export class Session {
     this.syncing = false
     void this.poll()
     void this.pollPaths()
+    void this.pollGames()
     if (this.profile.boot) void this.pollMaintenance()
   }
   get previousRoom() {
@@ -536,6 +612,8 @@ export class Session {
   async dispose() {
     if (this.closed) return
     this.closed = true
+    this.publishGame()
+    clearTimeout(this.gameTimer)
     this.syncOverlay()
     this.endTransfer()
     clearTimeout(this.updateTimer)
@@ -543,8 +621,9 @@ export class Session {
     clearTimeout(this.maintenanceTimer)
     this.stop.abort()
     const stopGames = this.gameChanges.then(async () => {
-      if (!this.gameListener) return
-      this.gameListener()
+      if (!this.gameListener && !this.gameTitleListener) return
+      this.gameListener?.()
+      this.gameTitleListener?.()
       await invoke('watch_games', { games: [] })
     })
     for (const upload of this.uploads.values()) upload.abort()

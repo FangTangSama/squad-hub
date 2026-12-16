@@ -19,6 +19,7 @@ struct Watch {
     excluded: Vec<String>,
     cached: Vec<Rule>,
     matched: Option<bool>,
+    title: Option<&'static str>,
 }
 
 thread_local! {
@@ -34,25 +35,33 @@ fn valid_name(name: &str) -> bool {
 
 // Only examine the current foreground process after an opt-in event. Never
 // retain its path or send window titles or executable names to the webview.
-unsafe fn foreground_game(watch: &Watch) -> bool {
+unsafe fn foreground_game(watch: &Watch) -> (bool, Option<&'static str>) {
     let window = GetForegroundWindow();
-    if window.is_null() { return false; }
+    if window.is_null() { return (false,None); }
     let mut pid = 0;
     GetWindowThreadProcessId(window, &mut pid);
-    if pid == 0 || pid == std::process::id() { return false; }
+    if pid == 0 || pid == std::process::id() { return (false,None); }
     let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-    if process.is_null() { return false; }
+    if process.is_null() { return (false,None); }
     let mut length = 32768;
     let mut buffer = vec![0u16; length as usize];
     let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length);
     CloseHandle(process);
-    ok != 0 && game_catalog::matches(&String::from_utf16_lossy(&buffer[..length as usize]), &watch.games, &watch.excluded, &watch.cached)
+    if ok==0{return (false,None);}
+    let path=String::from_utf16_lossy(&buffer[..length as usize]);
+    let matched=game_catalog::matches(&path,&watch.games,&watch.excluded,&watch.cached);
+    let title=if matched {game_catalog::share_title(&path,&watch.cached)}else{None};
+    (matched,title)
 }
 
 fn update() {
     WATCH.with_borrow_mut(|state| {
         if let Some(watch) = state {
-            let matched = unsafe { foreground_game(watch) };
+            let (matched,title) = unsafe { foreground_game(watch) };
+            if watch.title!=title{
+                watch.title=title;
+                let _=watch.app.emit("squad-game-title",title);
+            }
             if watch.matched != Some(matched) {
                 watch.matched = Some(matched);
                 let _ = watch.app.emit("squad-game", matched);
@@ -93,7 +102,7 @@ pub fn watch_games(app: AppHandle, games: Vec<String>, excluded: Option<Vec<Stri
                 let _ = send.send(Err("无法启用游戏识别"));
                 return;
             }
-            WATCH.replace(Some(Watch { hook, app: target, games, excluded, cached, matched: None }));
+            WATCH.replace(Some(Watch { hook, app: target, games, excluded, cached, matched: None, title: None }));
             update();
         }
         let _ = send.send(Ok(()));
