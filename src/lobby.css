@@ -1055,6 +1055,9 @@ header h2 svg.lucide {
   color: rgb(255 255 255 / 0.82);
   border-radius: var(--r-s);
 }
+.stage .overlay > button:only-of-type {
+  margin-left: auto;
+}
 .overlay button:hover {
   background: rgb(255 255 255 / 0.14);
   color: #fff;

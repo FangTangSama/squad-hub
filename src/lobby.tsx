@@ -37,11 +37,14 @@ export function Player({ v }: { v: Voice }) {
   const video = useRef<HTMLVideoElement>(null),
     track = v.video
   const stage = useRef<HTMLDivElement>(null)
+  // The broadcast bar already reports outbound stats for our screen share.
+  const showPlaybackStats = !!v.watching || !v.telemetry
   const [stats, setStats] = useState('')
   useEffect(() => {
     const el = video.current
     if (!el || !track) return
     track.attach(el)
+    if (!showPlaybackStats) return () => { track.detach(el) }
     let frames = 0,
       last = 0
     const timer = setInterval(() => {
@@ -66,7 +69,7 @@ export function Player({ v }: { v: Voice }) {
       track.detach(el)
       setStats('')
     }
-  }, [track])
+  }, [track, showPlaybackStats])
   const [full, setFull] = useState(false)
   useEffect(() => {
     const sync = () => setFull(!!document.fullscreenElement)
@@ -90,7 +93,7 @@ export function Player({ v }: { v: Voice }) {
       <div className="overlay">
         <b className="live">LIVE</b>
         {v.watching || '我的预览'}
-        <span className="tabular">{stats}</span>
+        {showPlaybackStats && <span className="tabular">{stats}</span>}
         {v.watching && (
           <button
             className={'watchQualityToggle' + (v.watchQuality === 'low' ? ' low' : '')}

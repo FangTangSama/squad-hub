@@ -254,7 +254,10 @@ test(
         await p.locator('footer').getByText('共享画面').click()
         await p.getByText('选择窗口').click()
         await p.locator('footer').getByText('停止共享').waitFor()
-        await p.locator('.streamQuality').getByText(/360p30/).waitFor()
+        await p.locator('.streamQuality').getByText(/640×360 · \d+ FPS/).waitFor()
+        await p.getByRole('button', { name: '小队首页' }).click()
+        await p.locator('.stage .overlay').filter({ hasText: '我的预览' }).waitFor({ state: 'attached' })
+        assert.equal(await p.locator('.stage .overlay .tabular').count(), 0)
         await p.waitForFunction(() => window.screenMode === 'maintain-resolution')
       }
       await c.waitForFunction(() => document.querySelectorAll('.watch').length === 2)
