@@ -28,7 +28,7 @@ export async function gameTrack(pid: number, failure: () => void) {
           if (new Uint8Array(data)[0]) {
             started = true
             resolve()
-          } else if (!started) reject(Error('无法采集此应用的声音，请检查系统版本或重新选择'))
+          } else if (!started) reject(Error(pid === 0 ? '无法安全排除小队语音，已保留画面，请选择单个应用或重试' : '无法采集此应用的声音，请重新选择'))
           else failure()
         } else node.port.postMessage(data, [data])
       }

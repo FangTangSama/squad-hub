@@ -32,6 +32,7 @@ test(
       channel: 'chrome',
       headless: true,
       args: [
+        '--disable-gpu', // Keep Chrome's synthetic camera alive on hybrid GPUs.
         '--use-fake-device-for-media-stream',
         '--use-fake-ui-for-media-stream',
         '--autoplay-policy=no-user-gesture-required',
@@ -76,13 +77,14 @@ test(
         // No real screen or microphone is read during this test.
         navigator.mediaDevices.getDisplayMedia = async () => {
           const canvas = document.createElement('canvas')
-          canvas.width = 640
-          canvas.height = 360
+          canvas.width = window.dualLayer ? 1280 : 640
+          canvas.height = window.dualLayer ? 720 : 360
           const ctx = canvas.getContext('2d')
           const timer = setInterval(() => {
             ctx.fillStyle = '#172541'
-            ctx.fillRect(0, 0, 640, 360)
+            ctx.fillRect(0, 0, canvas.width, canvas.height)
             ctx.fillStyle = 'white'
+            if (window.dualLayer) ctx.fillRect(Math.floor(Date.now() / 20) % 1150, 200, 120, 80)
             ctx.fillText(Date.now().toString(), 50, 40)
           }, 50)
           const stream = canvas.captureStream(20)
@@ -252,9 +254,14 @@ test(
           }
         })
         await p.locator('footer').getByText('共享画面').click()
+        if (p === b) {
+          await p.evaluate(() => { window.dualLayer = true })
+          await p.getByRole('button', { name: '720p30', exact: true }).click()
+          await p.getByText(/为弱网观众增加省流层/).click()
+        }
         await p.getByText('选择窗口').click()
         await p.locator('footer').getByText('停止共享').waitFor()
-        await p.locator('.streamQuality').getByText(/640×360 · \d+ FPS/).waitFor()
+        await p.locator('.streamQuality').getByText(p === a ? /640×360 · \d+ FPS/ : /1280×720 · \d+ FPS/).waitFor()
         await p.getByRole('button', { name: '小队首页' }).click()
         await p.locator('.stage .overlay').filter({ hasText: '我的预览' }).waitFor({ state: 'attached' })
         assert.equal(await p.locator('.stage .overlay .tabular').count(), 0)
@@ -263,6 +270,18 @@ test(
       await c.waitForFunction(() => document.querySelectorAll('.watch').length === 2)
       for (const name of ['North', 'West']) {
         await c.locator('.member').filter({ hasText: name }).getByText('观看直播').click()
+        const toggle = c.locator('.watchQualityToggle')
+        if (name === 'West') {
+          // SFU auto mode may already be on the lower layer for this viewer.
+          await c.waitForFunction(() => document.querySelector('video')?.videoHeight > 0)
+          assert.equal(await toggle.innerText(), '原画 · 自动')
+          await c.locator('.stage').hover()
+          await toggle.click()
+          assert.equal(await toggle.innerText(), '省流')
+        } else {
+          await c.locator('.stage video').waitFor()
+          assert.equal(await toggle.count(), 0)
+        }
         await c.waitForFunction(
           () =>
             document.querySelector('video')?.videoWidth === 640 &&
@@ -273,6 +292,11 @@ test(
         await delay(1000)
         assert.equal(await c.locator('audio:not([muted])').count(), 2)
         assert.equal(await c.locator('video').count(), 1)
+        if (name === 'West') {
+          await c.locator('.stage').hover()
+          await toggle.click()
+          assert.equal(await toggle.innerText(), '原画 · 自动')
+        }
       }
       await c.getByText('停止观看', { exact: true }).click()
       await c.waitForFunction(
@@ -283,9 +307,6 @@ test(
       assert.deepEqual(pageErrors, [])
       await b.getByRole('button', { name: '用户设置' }).click()
       await b.getByRole('button', { name: '本机', exact: true }).click()
-      const priority = b.getByRole('combobox', { name: '直播优先' })
-      assert.equal(await priority.inputValue(), 'motion')
-      await priority.selectOption('detail')
       await b.getByRole('button', { name: '退出小队' }).click()
       await b.getByRole('button', { name: '重新加入' }).waitFor()
       assert.equal(await b.locator('input[type=password]').count(), 0)
@@ -337,7 +358,6 @@ test(
         'false',
       )
       await b.getByRole('button', { name: '本机', exact: true }).click()
-      assert.equal(await priority.inputValue(), 'detail')
       await b.getByRole('button', { name: '忘记此设备' }).click()
       await b.getByRole('button', { name: '确认忘记并离开' }).click()
       await b.getByRole('button', { name: '加入小队' }).waitFor()

@@ -184,12 +184,22 @@ export class Voice {
   private sync(pub: RemoteTrackPublication, p: RemoteParticipant) {
     const need = this.needsTrack(pub, p)
     pub.setSubscribed(need)
-    if (need && pub.source === ScreenShare) {
+    if (need && pub.source === ScreenShare && this.hasLowLayer(pub)) {
       pub.setVideoQuality(this.watchQuality === 'low' ? VideoQuality.LOW : VideoQuality.HIGH)
     }
   }
+  private hasLowLayer(pub: RemoteTrackPublication) {
+    const layers = pub.trackInfo?.layers ?? []
+    return pub.source === ScreenShare &&
+      layers.some(layer => layer.quality === VideoQuality.LOW && layer.height > 0 &&
+        layers.some(other => other.quality > layer.quality && other.height > layer.height))
+  }
+  get canChooseLayer() {
+    const pub = this.room.remoteParticipants.get(this.watching)?.getTrackPublication(ScreenShare)
+    return !!pub && this.hasLowLayer(pub)
+  }
   setWatchQuality(mode: 'auto' | 'low') {
-    if (this.watchQuality === mode) return
+    if (!this.canChooseLayer || this.watchQuality === mode) return
     this.watchQuality = mode
     const pub = this.room.remoteParticipants.get(this.watching)?.getTrackPublication(ScreenShare)
     if (pub) pub.setVideoQuality(mode === 'low' ? VideoQuality.LOW : VideoQuality.HIGH)
@@ -205,6 +215,7 @@ export class Voice {
   }
   select(id: string, audible = true) {
     if (audible && this.watching !== id && !this.closed) chimes.play(id ? 'watch' : 'stop')
+    if (this.watching !== id) this.watchQuality = 'auto'
     this.watching = id
     this.room.remoteParticipants.forEach((p) => p.trackPublications.forEach((pub) => this.sync(pub, p)))
     this.mix()
@@ -364,41 +375,35 @@ export class Voice {
       stream = await navigator.mediaDevices.getDisplayMedia(options)
       if (this.closed) throw Error('已离开小队')
       const [video] = stream.getVideoTracks()
-      let [sound] = stream.getAudioTracks()
+      const [sound] = stream.getAudioTracks()
       const surface = video.getSettings().displaySurface
-      if (pid && withSound) {
-        sound?.stop()
-        const native = await gameTrack(Math.max(0,pid), () => {
-          this.warn('应用音频采集中断，已停止共享')
-          void this.stopShare()
-        })
-        this.nativeStop = native.stop
-        sound = native.track
-      }
       if (this.closed || video.readyState !== 'live') throw Error('已停止共享')
       const settings = sound?.getSettings() as (MediaTrackSettings & { restrictOwnAudio?: boolean }) | undefined
       const blocked = !pid && surface !== 'browser' && !(restrict && settings?.restrictOwnAudio === true)
-      const allowSound = withSound && sound && !blocked
+      const allowSound = !pid && withSound && sound && !blocked
       if (!allowSound) sound?.stop()
       const screen = new Screen(video, chosen, this.priority, () => void this.stopShare())
       this.screen = screen
       const lowHeight = screen.targetSize.height >= 1080 ? 540 : 360
       const lowSize = dimensions(aspect, 1, lowHeight, aspect)
       const lowLayer = new VideoPreset(lowSize.width, lowSize.height, 1_500_000, 30)
+      const multi = lowLayerFallback && screen.targetSize.height > lowHeight
       await this.room.localParticipant.publishTrack(screen.track, {
         source: ScreenShare,
         videoCodec: codec as VideoCodec,
-        simulcast: lowLayerFallback,
+        simulcast: multi,
         backupCodec: false,
         degradationPreference: 'maintain-resolution',
         screenShareEncoding: { maxBitrate: mbps * 1e6, maxFramerate: fps },
-        ...(lowLayerFallback ? { screenShareSimulcastLayers: [lowLayer] } : {}),
+        ...(multi ? { screenShareSimulcastLayers: [lowLayer] } : {}),
       })
       screen.start(
         () => this.room.localParticipant.getTrackPublication(ScreenShare)?.videoTrack?.sender,
         this.refresh,
       )
-      if (allowSound && video.readyState === 'live') {
+      if (pid && withSound && video.readyState === 'live') {
+        await this.switchShareAudio(pid)
+      } else if (allowSound && video.readyState === 'live') {
         await this.room.localParticipant.publishTrack(sound, {
           source: ScreenShareAudio,
           audioPreset: AudioPresets.musicHighQualityStereo,
@@ -429,6 +434,8 @@ export class Voice {
     this.audioSwitching = true
     this.refresh()
     const p = this.room.localParticipant
+    const screen = this.screen
+    let interrupted = false
     try {
       this.nativeStop?.()
       this.nativeStop = undefined
@@ -442,10 +449,12 @@ export class Voice {
         return
       }
       const native = await gameTrack(Math.max(0, nextPid), () => {
-        this.warn('应用音频采集中断，已关闭直播声音')
-        void this.switchShareAudio(0)
+        if (this.closed || this.screen !== screen) return
+        interrupted = true
+        this.warn(nextPid < 0 ? '无法继续排除小队语音，已关闭直播声音，请重新选择音源' : '应用音频采集中断，已关闭直播声音')
+        if (!this.audioSwitching) void this.switchShareAudio(0)
       })
-      if (this.closed || !this.sharing || this.camera) {
+      if (this.closed || this.screen !== screen || !this.sharing || this.camera) {
         native.stop()
         return
       }
@@ -456,6 +465,12 @@ export class Voice {
         dtx: false,
         forceStereo: true,
       })
+      if (this.closed || this.screen !== screen) {
+        native.stop()
+        const published = p.getTrackPublication(ScreenShareAudio)?.track
+        if (published?.mediaStreamTrack === native.track) await p.unpublishTrack(published)
+        return
+      }
       this.shareAudioPid = nextPid
     } catch (e) {
       this.nativeStop?.()
@@ -464,6 +479,7 @@ export class Voice {
       this.warn(e instanceof Error ? e.message : '切换直播声音失败')
     } finally {
       this.audioSwitching = false
+      if (interrupted && this.shareAudioPid && this.screen === screen) void this.switchShareAudio(0)
       this.refresh()
     }
   }

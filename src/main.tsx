@@ -514,7 +514,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               我的直播 · {streamTelemetry.width}×{streamTelemetry.height} · {streamTelemetry.fps} FPS
             </b>
             <span className="tabular">
-              {streamTelemetry.mbps > 0 ? streamTelemetry.mbps.toFixed(1) + ' Mbps' : '满血锁定'}
+              {streamTelemetry.mbps > 0 ? streamTelemetry.mbps.toFixed(1) + ' Mbps' : '等待码率数据'}
               {streamTelemetry.hardware === true
                 ? ' · 硬编'
                 : streamTelemetry.hardware === false
@@ -765,7 +765,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
       {dialog === 'share' && (
         <Modal title="共享画面" close={close}>
           <p>
-            默认纯单层零拷贝硬编满血直推，锁定所选分辨率（按本机 16:9 / 16:10 比例规整），不自动降成 540p 或 360p。
+            所选画质为上限。上行带宽或编码能力持续不足时自动降低画质，恢复稳定后逐级升回。
           </p>
           <div className="choices">
             {presets.map((p, i) => (
@@ -820,7 +820,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             <span>
               <Check />
             </span>
-            为弱网观众额外附带一层 540p 省流流（默认关闭，单层最稳）
+            为弱网观众增加省流层（最高 540p，需编码器支持，会增加上行负载）
           </label>
           {windows && sound && (
             <label className="line">

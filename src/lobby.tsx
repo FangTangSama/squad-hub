@@ -94,13 +94,13 @@ export function Player({ v }: { v: Voice }) {
         <b className="live">LIVE</b>
         {v.watching || '我的预览'}
         {showPlaybackStats && <span className="tabular">{stats}</span>}
-        {v.watching && (
+        {v.canChooseLayer && (
           <button
             className={'watchQualityToggle' + (v.watchQuality === 'low' ? ' low' : '')}
             title={
               v.watchQuality === 'low'
-                ? '当前为省流层（540p30），点击切回原画自动模式'
-                : '当前为原画自动模式（本机网差时自动降层），点击手动切省流'
+                ? '已限制为低画质层，点击恢复自动选择'
+                : '自动选择画质，点击限制为低画质层'
             }
             onClick={() => v.setWatchQuality(v.watchQuality === 'low' ? 'auto' : 'low')}
           >

@@ -23,7 +23,7 @@ export async function echo(host,url,members){
   await ctx.resume()
   function tone(hz,out){
    const osc=ctx.createOscillator(),gain=ctx.createGain()
-   gain.gain.value=0.075
+   gain.gain.value=0.045
    osc.frequency.value=hz
    osc.connect(gain).connect(out)
    osc.start()
@@ -45,28 +45,32 @@ export async function echo(host,url,members){
    const ctx=new AudioContext()
    await ctx.resume()
    const node=ctx.createMediaStreamSource(el.srcObject),fft=ctx.createAnalyser()
-   fft.fftSize=8192
+   fft.fftSize=32768
    fft.smoothingTimeConstant=0
    node.connect(fft)
-   const peaks=[-160,-160],bins=new Float32Array(fft.frequencyBinCount)
+   const readings=[[],[]],bins=new Float32Array(fft.frequencyBinCount)
    for(let i=0;i<20;i++){
     await new Promise(r=>setTimeout(r,100))
     fft.getFloatFrequencyData(bins)
     ;[825,1575].forEach((hz,k)=>{
      const ix=Math.round(hz*fft.fftSize/ctx.sampleRate)
-     peaks[k]=Math.max(peaks[k],...bins.slice(ix-2,ix+3))
+     readings[k].push(Math.max(-160,...bins.slice(ix-2,ix+3)))
     })
    }
    await ctx.close()
-   return peaks.map(Math.round)
+   return readings.map(values=>Math.round(values.sort((a,b)=>a-b)[15]))
   },control)
  }
  const ref=await spectrum(host,false)
- console.log('WebView2 mic input peaks dB',ref)
+ console.log('WebView2 mic input p75 dB',ref)
  assert.ok(ref[0]>-60,'peer tone missing')
  await host.evaluate(()=>{
   const orig=MessagePort.prototype.postMessage
   window.peaks=[-160,-160]
+  window.samples=[[],[]]
+  // Integrate 25 consecutive 20 ms packets per measurement. The old single
+  // packet bins span 50 Hz and pick up unrelated desktop sounds.
+  const sums=[[0,0],[0,0]]
   window.pcmPackets=0
   MessagePort.prototype.postMessage=function(buf,...args){
     if(buf instanceof ArrayBuffer && buf.byteLength===7680){
@@ -75,7 +79,17 @@ export async function echo(host,url,members){
       for(const [k,f] of [825,1575].entries()){
         let a=0,b=0
         for(let i=0;i<960;i++){a+=x[i*2]*Math.cos(i*f*Math.PI/24000);b+=x[i*2]*Math.sin(i*f*Math.PI/24000)}
-        window.peaks[k]=Math.max(window.peaks[k],Math.round(20*Math.log10(Math.hypot(a,b)/480)))
+        const db=Math.max(-160,Math.round(20*Math.log10(Math.hypot(a,b)/480)))
+        window.peaks[k]=Math.max(window.peaks[k],db)
+        if(window.pcmPackets>25 && window.samples[k].length<4){
+          const index=(window.pcmPackets-26)%25
+          if(index===0) sums[k]=[0,0]
+          // Both probe frequencies advance by a half-cycle per packet.
+          const phase=index%2 ? -1 : 1
+          sums[k][0]+=phase*a
+          sums[k][1]+=phase*b
+          if(index===24)window.samples[k].push(Math.max(-160,Math.round(20*Math.log10(Math.hypot(...sums[k])/(25*480)))))
+        }
       }
     }
     return orig.call(this,buf,...args)
@@ -92,20 +106,25 @@ export async function echo(host,url,members){
  await host.getByText('选择窗口',{exact:true}).click()
  // Measure the raw capture before a viewer can play anything.
  await host.waitForFunction(()=>window.peaks[1]>-65)
- await host.waitForFunction(()=>window.pcmPackets>=75)
- const raw=await host.evaluate(()=>window.peaks)
- console.log('WASAPI peaks without viewer dB [825,1575]',raw)
- if(raw[0]>=-75){
-   const muted=await host.evaluate(async()=>{
-     document.querySelectorAll('audio').forEach(el=>{el.muted=true})
-     await new Promise(r=>setTimeout(r,400))
-     window.peaks=[-160,-160]
-     await new Promise(r=>setTimeout(r,1000))
-     return window.peaks
-   })
-   console.log('WASAPI peaks with host playback muted dB [825,1575]',muted)
+ await host.waitForFunction(()=>window.pcmPackets>=125)
+ const raw=await host.evaluate(()=>window.samples.map(v=>v.sort((a,b)=>a-b)[2]))
+ assert.ok(raw[1]>-65,'external control absent in steady capture')
+ console.log('WASAPI p75 without viewer dB [825,1575]',raw)
+ // Repeat with only the host's playback muted. The external control stays
+ // audible, so unrelated desktop sound cannot masquerade as a confirmed leak.
+ const repeat=async muted=>{
+   await host.evaluate(async muted=>{
+     document.querySelectorAll('audio').forEach(el=>{el.muted=muted})
+     await new Promise(r=>setTimeout(r,450))
+     window.pcmPackets=0
+     window.samples=[[],[]]
+   },muted)
+   await host.waitForFunction(()=>window.pcmPackets>=125)
+   return host.evaluate(()=>window.samples.map(v=>v.sort((a,b)=>a-b)[2]))
  }
- assert.ok(raw[0]<-75,'teammate tone leaked into native capture without a viewer')
+ const muted=await repeat(true),restored=await repeat(false)
+ console.log('WASAPI muted and restored p75 dB',muted,restored)
+ assert.ok(muted[1]>-65 && restored[1]>-65,'external control interrupted')
  const b=await join(view,members.Sol)
  // Measure from srcObject, but never render the viewer on the host endpoint.
  await b.evaluate(()=>{
@@ -120,9 +139,11 @@ export async function echo(host,url,members){
  await b.waitForFunction(()=>[...document.querySelectorAll('audio')].some(el=>el.volume===0.65&&el.currentTime>0.6))
  const result=await spectrum(b,true)
  console.log('WASAPI peaks',await host.evaluate(()=>window.peaks))
- console.log('Viewer stream peaks dB [825,1575]',result)
+ console.log('Viewer stream p75 dB [825,1575]',result)
  assert.ok(result[1]>-65,'external control missing, no silent passes')
- assert.ok(result[0]<-75,'teammate voice leaked')
+ assert.ok(muted[0]<-75,'inconclusive: background audio overlaps the probe with peer muted')
+ assert.ok(raw[0]<-75 && restored[0]<-75,'teammate tone detected in the capture')
+ assert.ok(result[0]<-75,'teammate tone detected in the viewer stream')
  await host.getByText('停止共享',{exact:true}).click()
  }finally{await peer.close();await view?.close()}
 }

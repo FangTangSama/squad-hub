@@ -6,7 +6,8 @@ use wasapi::{
     WaveFormat,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM},
+    Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT, HWND, INVALID_HANDLE_VALUE, LPARAM},
+    System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
     System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
@@ -84,64 +85,32 @@ fn descendants_of(root: u32, procs: &HashMap<u32, ProcInfo>) -> HashSet<u32> {
 /// host executable (squadhub.exe -> msedgewebview2.exe browser -> AudioService).
 /// Targeting the WebView2 browser process (1 hop above AudioService) excludes all
 /// WebView2 playback cleanly and keeps working even if AudioService restarts.
-fn self_exclude_target(
-    host_pid: u32,
-    procs: &HashMap<u32, ProcInfo>,
-    sessions: &[(u32, bool)],
-) -> u32 {
-    let self_tree = descendants_of(host_pid, procs);
+fn self_exclude_target(host_pid: u32, procs: &HashMap<u32, ProcInfo>) -> Option<u32> {
+    // Never fall back to the host or a stale audio session. During a browser
+    // restart there may briefly be zero or two possible browser processes.
+    let mut browsers = procs.iter().filter_map(|(&pid, info)| {
+        (info.ppid == host_pid && info.exe.eq_ignore_ascii_case("msedgewebview2.exe"))
+            .then_some(pid)
+    });
+    let pid = browsers.next()?;
+    browsers.next().is_none().then_some(pid)
+}
 
-    // If an active/registered WASAPI audio session already belongs to our WebView2 tree,
-    // prefer its direct WebView2 browser parent (1 hop) or the session PID itself.
-    for &(spid, active) in sessions {
-        if active && spid != host_pid && self_tree.contains(&spid) {
-            if let Some(info) = procs.get(&spid) {
-                if info.ppid != host_pid && self_tree.contains(&info.ppid) {
-                    if let Some(parent) = procs.get(&info.ppid) {
-                        if parent.exe.eq_ignore_ascii_case(&info.exe) {
-                            return info.ppid;
-                        }
-                    }
-                }
-            }
-            return spid;
-        }
+struct CaptureTarget(HANDLE);
+impl CaptureTarget {
+    fn open(pid: u32) -> Option<Self> {
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if handle.is_null() { None } else { Some(Self(handle)) }
     }
 
-    // BFS for the shallowest msedgewebview2.exe under host_pid (the WebView2 browser process).
-    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
-    for (&pid, info) in procs {
-        children.entry(info.ppid).or_default().push(pid);
+    fn alive(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0, 0) == WAIT_TIMEOUT }
     }
-    let mut visited = HashSet::new();
-    let mut queue = VecDeque::new();
-    visited.insert(host_pid);
-    queue.push_back(host_pid);
-    while let Some(cur) = queue.pop_front() {
-        if let Some(kids) = children.get(&cur) {
-            let mut sorted = kids.clone();
-            sorted.sort_unstable();
-            for kid in sorted {
-                if !visited.insert(kid) {
-                    continue;
-                }
-                if let Some(info) = procs.get(&kid) {
-                    if info.exe.eq_ignore_ascii_case("msedgewebview2.exe") {
-                        return kid;
-                    }
-                }
-                queue.push_back(kid);
-            }
-        }
+}
+impl Drop for CaptureTarget {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0); }
     }
-
-    // Fallback to any inactive session PID in our tree, then host_pid.
-    for &(spid, _) in sessions {
-        if spid != host_pid && self_tree.contains(&spid) {
-            return spid;
-        }
-    }
-    host_pid
 }
 
 /// Enumerate WASAPI render audio sessions on the default output device.
@@ -434,41 +403,66 @@ pub fn stop_audio() {
 
 fn capture(pid: u32, id: u64, stream: &Channel<Response>) -> Result<(), Box<dyn std::error::Error>> {
     initialize_mta().ok()?;
-    // PID zero is our UI sentinel for "system audio excluding SquadHub".
-    let target = if pid == 0 {
-        let procs = snapshot_processes();
-        let sessions = enumerate_render_sessions();
-        self_exclude_target(std::process::id(), &procs, &sessions)
-    } else {
-        pid
-    };
+    let mut retries = 0;
+    while GENERATION.load(Ordering::SeqCst) == id {
+        let target = if pid == 0 {
+            self_exclude_target(std::process::id(), &snapshot_processes())
+        } else {
+            Some(pid)
+        };
+        if let Some((target, guard)) = target.and_then(|t| CaptureTarget::open(t).map(|g| (t, g))) {
+            if capture_bound(pid, target, &guard, id, stream)? {
+                return Ok(());
+            }
+        }
+        // A specific app must be selected again. For system sound discard
+        // the old queue and bind to the replacement WebView2 browser only.
+        if pid != 0 || retries >= 20 {
+            return Err("audio process unavailable".into());
+        }
+        retries += 1;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+fn capture_bound(
+    pid: u32,
+    target: u32,
+    guard: &CaptureTarget,
+    id: u64,
+    stream: &Channel<Response>,
+) -> Result<bool, Box<dyn std::error::Error>> {
     let mut client = AudioClient::new_application_loopback_client(target, pid != 0)?;
     let format = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
     let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 };
     client.initialize_client(&format, Direction::Capture, mode, None)?;
     let event = client.set_get_eventhandle()?;
     let source = client.get_audiocaptureclient()?;
+    if !guard.alive() { return Ok(false); }
     client.start_stream()?;
     let mut queue = VecDeque::new();
     // A one-byte control message signals successful initialization.
     stream.send(Response::new(vec![1u8]))?;
     const PACKET: usize = 960 * 2 * 4;
     while GENERATION.load(Ordering::SeqCst) == id {
+        if !guard.alive() { return Ok(false); }
         if event.wait_for_event(120).is_err() { continue; }
         while source.get_next_packet_size()?.unwrap_or(0) > 0 {
             source.read_from_device_to_deque(&mut queue)?;
             while queue.len() >= PACKET {
                 if GENERATION.load(Ordering::SeqCst) != id {
                     client.stop_stream()?;
-                    return Ok(());
+                    return Ok(true);
                 }
+                if !guard.alive() { return Ok(false); }
                 let bytes: Vec<u8> = queue.drain(..PACKET).collect();
                 stream.send(Response::new(bytes))?;
             }
         }
     }
     client.stop_stream()?;
-    Ok(())
+    Ok(true)
 }
 
 #[tauri::command]
@@ -509,9 +503,16 @@ mod tests {
             (9060, 29328, "msedgewebview2.exe"),
         ]);
         // Without an active session yet, selects our direct WebView2 browser (29712).
-        assert_eq!(self_exclude_target(30920, &procs, &[]), 29712);
-        // With active AudioService (20116), still selects its direct browser parent (29712).
-        assert_eq!(self_exclude_target(30920, &procs, &[(20116, true)]), 29712);
+        assert_eq!(self_exclude_target(30920, &procs), Some(29712));
+        let mut restart = procs.clone();
+        restart.remove(&20116);
+        assert_eq!(self_exclude_target(30920, &restart), Some(29712));
+        restart.insert(42000, procs[&29712].clone());
+        assert_eq!(self_exclude_target(30920, &restart), None);
+        restart.remove(&29712);
+        assert_eq!(self_exclude_target(30920, &restart), Some(42000));
+        restart.remove(&42000);
+        assert_eq!(self_exclude_target(30920, &restart), None);
         // Descendants include only our tree, not GoogleDriveFS's msedgewebview2 (9060).
         let tree = descendants_of(30920, &procs);
         assert!(tree.contains(&30920));

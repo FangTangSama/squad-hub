@@ -56,7 +56,7 @@ test('owner adds, rotates and removes a member without restarting', { skip: !hub
   await button(owner, '本机').click()
   await owner.getByText('文件存储盘', { exact: true }).click()
   await button(owner, '查看磁盘用量').click()
-  await owner.getByText(/^已用 .* GiB · 可用 .* GiB \/ 总计 .* GiB$/).waitFor()
+  await owner.getByText(/^存储盘已用 .* GiB · 可用 .* GiB \/ 总计 .* GiB$/).waitFor()
   await owner.getByText('成员管理', { exact: true }).click()
   await owner.getByLabel('新成员名').fill('Nova')
   await button(owner, '新增成员').click()
