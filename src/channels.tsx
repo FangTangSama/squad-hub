@@ -1,10 +1,32 @@
-import { useState, type FormEvent } from 'react'
-import { Archive, Check, Hash, LockKeyhole, Volume2, Headphones, Radio, Users } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import {
+  AlertCircle,
+  Archive,
+  Cat,
+  Check,
+  Coins,
+  Hash,
+  Headphones,
+  HeartPulse,
+  LockKeyhole,
+  Megaphone,
+  Orbit,
+  Pencil,
+  Play,
+  Radio,
+  Rocket,
+  Trash2,
+  Trophy,
+  Upload,
+  Users,
+  Volume2,
+  X,
+} from 'lucide-react'
 import type { Session, Channel } from './session'
 import { MemberAvatar } from './member-avatar'
 import { Modal, Switch } from './options'
-import { message } from './files'
-import { pads } from './board'
+import { format, message } from './files'
+import { pads, validateAudioFile, type CustomClip } from './board'
 
 export type Editor = { kind: Channel['kind']; channel?: Channel }
 export function ChannelEditor({
@@ -40,7 +62,9 @@ export function ChannelEditor({
           kind,
           private: restricted,
           members: restricted ? members : [],
-          listeners: listeners.filter((n) => n !== session.profile.roles?.owner && (!restricted || members.includes(n))),
+          listeners: listeners.filter(
+            (n) => n !== session.profile.roles?.owner && (!restricted || members.includes(n)),
+          ),
           version: c?.version,
         })
       done(archive ? '已归档频道' : c ? '已更新频道' : '已创建「' + name.trim() + '」')
@@ -166,23 +190,133 @@ export function ChannelEditor({
   )
 }
 
+const padIcons = [Megaphone, Trophy, Orbit, AlertCircle, Cat, Coins, HeartPulse, Rocket]
+
 export function BoardPanel({ session, close }: { session: Session; close: () => void }) {
   const board = session.voice.board
+  const { profile } = session
   const [preview, setPreview] = useState(session.voice.listenOnly)
   const [volume, setVolume] = useState(board.volume)
-  const [playing, play] = useState(-1)
+  const [playing, play] = useState<string>('')
   const [error, fail] = useState('')
+  const [clips, setClips] = useState<CustomClip[]>(board.clips)
+  const [loadingClips, setLoadingClips] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [pendingFile, setPendingFile] = useState<File | null>(null)
+  const [uploadName, setUploadName] = useState('')
+  const [editingId, setEditingId] = useState('')
+  const [editingName, setEditingName] = useState('')
+  const [busyId, setBusyId] = useState('')
+  const filePicker = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    let active = true
+    setLoadingClips(true)
+    void board
+      .loadClips()
+      .then((list) => {
+        if (active) setClips([...list])
+      })
+      .catch(() => {
+        // Older servers without /api/soundboard simply show an empty custom list.
+      })
+      .finally(() => {
+        if (active) setLoadingClips(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [board])
+
   async function hit(i: number) {
     fail('')
     try {
       if (preview) board.play(i)
       else await board.broadcast(i)
-      play(i)
-      window.setTimeout(() => play((active) => (active === i ? -1 : active)), 900)
+      const token = 'builtin:' + i
+      play(token)
+      window.setTimeout(() => play((active) => (active === token ? '' : active)), 900)
     } catch (e) {
       fail(message(e))
     }
   }
+
+  async function hitCustom(clip: CustomClip, forcePreview = false) {
+    fail('')
+    try {
+      if (preview || forcePreview) await board.previewCustom(clip)
+      else await board.broadcastCustom(clip)
+      const token = 'custom:' + clip.id
+      play(token)
+      window.setTimeout(() => play((active) => (active === token ? '' : active)), 900)
+    } catch (e) {
+      fail(message(e))
+    }
+  }
+
+  async function pickFile(file: File) {
+    fail('')
+    try {
+      await validateAudioFile(file)
+      const base = file.name.replace(/\.[^.]+$/, '').trim().slice(0, 24) || '自定义音效'
+      setPendingFile(file)
+      setUploadName(base)
+    } catch (e) {
+      fail(message(e))
+    }
+  }
+
+  async function submitUpload(e: FormEvent) {
+    e.preventDefault()
+    if (!pendingFile || uploading || !uploadName.trim()) return
+    setUploading(true)
+    fail('')
+    try {
+      await board.uploadClip(pendingFile, uploadName.trim())
+      setClips([...board.clips])
+      setPendingFile(null)
+      setUploadName('')
+    } catch (e) {
+      fail(message(e))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  async function saveRename(clip: CustomClip) {
+    const next = editingName.trim()
+    if (!next || busyId) return
+    setBusyId(clip.id)
+    fail('')
+    try {
+      await board.renameClip(clip.id, next, clip.boardName)
+      setClips([...board.clips])
+      setEditingId('')
+      setEditingName('')
+    } catch (e) {
+      fail(message(e))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function removeClip(clip: CustomClip) {
+    if (busyId) return
+    setBusyId(clip.id)
+    fail('')
+    try {
+      await board.deleteClip(clip.id)
+      setClips([...board.clips])
+    } catch (e) {
+      fail(message(e))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  const canManage = (clip: CustomClip) =>
+    clip.createdBy === profile.user || profile.owner || !!profile.roles?.admin
+
   return (
     <Modal title="声音板" close={close}>
       <div className="choices">
@@ -200,13 +334,181 @@ export function BoardPanel({ session, close }: { session: Session; close: () => 
         </button>
       </div>
       <div className="padGrid">
-        {pads.map(([name], i) => (
-          <button key={name} className={playing === i ? 'sounding' : ''} onClick={() => void hit(i)}>
-            <span>{['📣', '🏆', '🌀', '🫠', '🐈', '🪙', '💓', '🚀'][i]}</span>
-            {name}
-          </button>
-        ))}
+        {pads.map(([name], i) => {
+          const Icon = padIcons[i]
+          return (
+            <button
+              key={name}
+              className={'staggerItem' + (playing === 'builtin:' + i ? ' sounding' : '')}
+              style={{ '--i': i } as CSSProperties}
+              onClick={() => void hit(i)}
+            >
+              <span className="padIcon" aria-hidden>
+                <Icon size={18} strokeWidth={1.75} />
+              </span>
+              {name}
+            </button>
+          )
+        })}
       </div>
+
+      <div className="customBoard">
+        <div className="line customBoardHead">
+          <h4>自定义音效</h4>
+          <button
+            type="button"
+            className="uploadBtn"
+            disabled={uploading}
+            onClick={() => filePicker.current?.click()}
+          >
+            <Upload size={14} />
+            上传音频
+          </button>
+          <input
+            ref={filePicker}
+            type="file"
+            hidden
+            accept=".mp3,.ogg,.wav,.webm,audio/mpeg,audio/ogg,audio/wav,audio/webm"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (file) void pickFile(file)
+            }}
+          />
+        </div>
+        {pendingFile && (
+          <form className="uploadForm" onSubmit={submitUpload}>
+            <input
+              aria-label="自定义音效名称"
+              maxLength={24}
+              value={uploadName}
+              disabled={uploading}
+              placeholder="输入音效名称"
+              onChange={(e) => setUploadName(e.currentTarget.value)}
+            />
+            <button type="submit" className="primary" disabled={uploading || !uploadName.trim()}>
+              {uploading ? '上传中…' : '确认上传'}
+            </button>
+            <button
+              type="button"
+              className="icon"
+              aria-label="取消上传"
+              disabled={uploading}
+              onClick={() => {
+                setPendingFile(null)
+                setUploadName('')
+              }}
+            >
+              <X />
+            </button>
+          </form>
+        )}
+        {loadingClips && clips.length === 0 ? (
+          <p className="customEmpty">正在加载自定义音效…</p>
+        ) : clips.length === 0 ? (
+          <p className="customEmpty">支持 .mp3 / .ogg / .wav / .webm，不超过 512 KiB、5.5 秒。</p>
+        ) : (
+          <div className="customClipList">
+            {clips.map((clip, i) => {
+              const isEditing = editingId === clip.id
+              const active = playing === 'custom:' + clip.id
+              return (
+                <div
+                  key={clip.id}
+                  className={'customClipRow staggerItem' + (active ? ' sounding' : '')}
+                  style={{ '--i': i } as CSSProperties}
+                >
+                  {isEditing ? (
+                    <div className="customClipEdit">
+                      <input
+                        aria-label="重命名音效"
+                        maxLength={24}
+                        value={editingName}
+                        disabled={busyId === clip.id}
+                        onChange={(e) => setEditingName(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void saveRename(clip)
+                          if (e.key === 'Escape') setEditingId('')
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label="保存名称"
+                        disabled={busyId === clip.id || !editingName.trim()}
+                        onClick={() => void saveRename(clip)}
+                      >
+                        <Check />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label="取消重命名"
+                        onClick={() => setEditingId('')}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="customClipPlay"
+                        disabled={busyId === clip.id}
+                        onClick={() => void hitCustom(clip)}
+                        title={preview ? '试听「' + clip.name + '」' : '全房播放「' + clip.name + '」'}
+                      >
+                        <b>{clip.name}</b>
+                        <small>
+                          {session.memberLabel(clip.createdBy)} · {format(clip.size)}
+                        </small>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label={'试听 ' + clip.name}
+                        title="本地试听"
+                        disabled={busyId === clip.id}
+                        onClick={() => void hitCustom(clip, true)}
+                      >
+                        <Play />
+                      </button>
+                      {canManage(clip) && (
+                        <>
+                          <button
+                            type="button"
+                            className="icon"
+                            aria-label={'重命名 ' + clip.name}
+                            title="重命名"
+                            disabled={busyId === clip.id}
+                            onClick={() => {
+                              setEditingId(clip.id)
+                              setEditingName(clip.name)
+                            }}
+                          >
+                            <Pencil />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon dangerText"
+                            aria-label={'删除 ' + clip.name}
+                            title="删除"
+                            disabled={busyId === clip.id}
+                            onClick={() => void removeClip(clip)}
+                          >
+                            <Trash2 />
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
       <p className="boardStatus">
         {error ||
           (preview ? (

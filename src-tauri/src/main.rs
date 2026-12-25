@@ -14,6 +14,8 @@ mod games;
 mod game_catalog;
 #[cfg(windows)]
 mod updates;
+#[cfg(windows)]
+mod media_cache;
 mod resident;
 
 fn main() {
@@ -33,7 +35,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             audio::audio_windows, audio::start_audio, audio::stop_audio,
             login::seal_login, login::open_login, updates::windows_update, links::open_chat_link,
-            overlay::speaker_overlay, games::watch_games, games::scan_installed_games, games::game_scan_counts
+            overlay::speaker_overlay, games::watch_games, games::scan_installed_games, games::game_scan_counts,
+            media_cache::media_cache_has, media_cache::media_cache_read, media_cache::media_cache_write,
+            media_cache::media_cache_stats, media_cache::media_cache_clear,
+            media_cache::media_cache_open
         ]);
     app
         .plugin(tauri_plugin_dialog::init())

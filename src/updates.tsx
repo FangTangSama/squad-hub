@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { Clock3 } from 'lucide-react'
 import type { Maintenance } from './files'
 import { windows } from './audio'
+import { defaultServer, preference } from './device'
 import type { Session } from './session'
 
 const checkInterval = 4 * 60 * 60 * 1000
@@ -11,7 +12,7 @@ const request = (base: string, expected: string | null = null) =>
   invoke<string | null>('windows_update', { base, expected })
 
 export function useWindowsUpdate(session?: Session) {
-  const [base, setBase] = useState('')
+  const [base, setBase] = useState(() => (windows ? preference('server') || defaultServer : ''))
   const [installed, setInstalled] = useState('')
   const [latest, setLatest] = useState('')
   const [minimum, setMinimum] = useState('')

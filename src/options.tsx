@@ -1,11 +1,22 @@
 import { invoke } from '@tauri-apps/api/core'
-import { message } from './files'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Keyboard, LockKeyhole, Play, Trash2, Volume2, X } from 'lucide-react'
+import { format, message } from './files'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Check, FolderOpen, Keyboard, LockKeyhole, Play, Trash2, Volume2, X } from 'lucide-react'
+import { clearLocalCache, localCacheStats, openLocalCacheDir, type LocalCacheStats } from './mediaCache'
 import { chimes, groups, type Effects, type Group } from './cues'
 import { desktop } from './room'
 import { windows } from './audio'
-import { actions, labels, defaults, keyName, type Action, type Hotkeys } from './keys'
+import {
+  actions,
+  labels,
+  defaults,
+  keyName,
+  padSlots,
+  type Action,
+  type PadSlot,
+} from './keys'
+import { pads, type CustomClip } from './board'
+import type { OverlayCorner } from './speakers'
 import type { Session } from './account'
 import { RoleSettings } from './roles'
 import { ProfileSettings } from './profile-settings'
@@ -13,6 +24,7 @@ import { MemberSettings } from './members'
 import { StorageStatus } from './storage'
 import { OfflineInventory } from './offline-inventory'
 import { ClientUpdate, ServerUpdate } from './updates'
+import { themes, useTheme } from './themes'
 
 export function Modal({
   title,
@@ -81,16 +93,28 @@ export function Switch({
     </button>
   )
 }
-function Shortcuts({ keys }: { keys: Hotkeys }) {
+
+const voiceActions = actions.filter((a) => !padSlots.includes(a as PadSlot))
+
+function Shortcuts({ session }: { session: Session }) {
+  const keys = session.keys
   const [recording, record] = useState<Action>()
   const [error, fail] = useState('')
   const [busy, lock] = useState(false)
-  useEffect(
-    () => () => {
+  const [clips, setClips] = useState<CustomClip[]>(session.voice.board.clips)
+  useEffect(() => {
+    let active = true
+    void session.voice.board
+      .loadClips()
+      .then((list) => {
+        if (active) setClips([...list])
+      })
+      .catch(() => {})
+    return () => {
+      active = false
       keys.capture = undefined
-    },
-    [keys],
-  )
+    }
+  }, [keys, session.voice.board])
   async function save(bindings: typeof defaults, ptt = keys.ptt) {
     record(undefined)
     keys.capture = undefined
@@ -133,7 +157,7 @@ function Shortcuts({ keys }: { keys: Hotkeys }) {
         {desktop ? '桌面版支持全局热键。' : '网页版只在当前页面响应。'}点击键位后按下组合键，Esc 取消。可用
         F1 至 F24，或 Ctrl、Alt 加字母或数字。
       </p>
-      {actions.map((a) => (
+      {voiceActions.map((a) => (
         <div className="line keyRow" key={a}>
           <span>
             {labels[a]}
@@ -159,6 +183,59 @@ function Shortcuts({ keys }: { keys: Hotkeys }) {
           </button>
         </div>
       ))}
+      <div className="settingGroup padHotkeyGroup">
+        <h4>声音板热键</h4>
+        <p>在游戏内按下对应全局快捷键，直接向当前语音房播放所选音效。</p>
+        {padSlots.map((slot) => (
+          <div className="line keyRow padKeyRow" key={slot}>
+            <span>
+              {labels[slot]}
+              {keys.unavailable(slot) && <small className="dangerText">未注册</small>}
+            </span>
+            <select
+              aria-label={labels[slot] + ' 绑定音效'}
+              className="padSelect"
+              value={keys.padTargets[slot]}
+              onChange={(e) => keys.setPadTarget(slot, e.target.value)}
+            >
+              <option value="">未选择音效</option>
+              <optgroup label="内置音效">
+                {pads.map(([name], i) => (
+                  <option key={'b-' + i} value={'builtin:' + i}>
+                    {name}
+                  </option>
+                ))}
+              </optgroup>
+              {clips.length > 0 && (
+                <optgroup label="自定义音效">
+                  {clips.map((c) => (
+                    <option key={'c-' + c.id} value={'custom:' + c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+            <button
+              className="binding"
+              aria-label={'设置' + labels[slot]}
+              disabled={busy}
+              aria-pressed={recording === slot}
+              onClick={() => capture(slot)}
+            >
+              {recording === slot ? '请按键…' : keyName(keys.bindings[slot]) || '未绑定'}
+            </button>
+            <button
+              className="icon"
+              aria-label={'清除' + labels[slot]}
+              disabled={busy || !keys.bindings[slot]}
+              onClick={() => void save({ ...keys.bindings, [slot]: '' })}
+            >
+              <X />
+            </button>
+          </div>
+        ))}
+      </div>
       {error && (
         <p role="alert" className="error">
           {error}
@@ -183,7 +260,9 @@ function GameDetection({ session }: { session: Session }) {
   const [scanning, setScanning] = useState(false)
   useEffect(() => {
     // Reads our cache metadata only. Never call the scan command from an effect.
-    void invoke<{ steam: number; epic: number; skipped: number }>('game_scan_counts').then(setCounts).catch(() => {})
+    void invoke<{ steam: number; epic: number; skipped: number }>('game_scan_counts')
+      .then(setCounts)
+      .catch(() => {})
   }, [session])
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
@@ -216,40 +295,206 @@ function GameDetection({ session }: { session: Session }) {
     <>
       <div className="line setting">
         <strong>自动识别游戏</strong>
-        <Switch label="自动识别游戏" active={session.autoGames} disabled={busy || scanning}
-          change={() => void save(!session.autoGames)} />
+        <Switch
+          label="自动识别游戏"
+          active={session.autoGames}
+          disabled={busy || scanning}
+          change={() => void save(!session.autoGames)}
+        />
       </div>
       <p>匹配前台游戏时自动启用悬浮窗和游戏模式；切走后恢复上方手动设置。战网和拳头的已支持游戏无需扫描。</p>
-      {session.profile.roles?.gameStatus && <>
-        <div className="line setting">
-          <strong>向队友显示游戏状态</strong>
-          <Switch label="向队友显示游戏状态" active={session.shareGame}
-            change={() => session.setGameSharing(!session.shareGame)} />
-        </div>
-        <p>打开自动识别后，只分享支持的前台游戏名称。切走、断线或关闭时不再显示。手填的未知游戏不会共享。</p>
-      </>}
+      {session.profile.roles?.gameStatus && (
+        <>
+          <div className="line setting">
+            <strong>向队友显示游戏状态</strong>
+            <Switch
+              label="向队友显示游戏状态"
+              active={session.shareGame}
+              change={() => session.setGameSharing(!session.shareGame)}
+            />
+          </div>
+          <p>打开自动识别后，只分享支持的前台游戏名称。切走、断线或关闭时不再显示。手填的未知游戏不会共享。</p>
+        </>
+      )}
       <div className="gameList">
         <p>Steam／Epic 只在点击时读取本机安装清单，更新缓存；不会启动游戏或上传路径。</p>
-        <button type="button" disabled={busy || scanning} onClick={() => void scan()}>{scanning ? '扫描中…' : '扫描已安装游戏'}</button>
-        {counts && <p role="status">缓存清单：Steam {counts.steam} 项，Epic {counts.epic} 项，略过 {counts.skipped} 项</p>}
+        <button type="button" disabled={busy || scanning} onClick={() => void scan()}>
+          {scanning ? '扫描中…' : '扫描已安装游戏'}
+        </button>
+        {counts && (
+          <p role="status">
+            缓存清单：Steam {counts.steam} 项，Epic {counts.epic} 项，略过 {counts.skipped} 项
+          </p>
+        )}
       </div>
       {session.autoGames && (
         <div className="gameList">
-          <label>手动补充游戏程序名，用逗号或换行分隔
-            <textarea aria-label="游戏程序名" rows={3} value={names} disabled={busy || scanning}
-              onChange={(e) => setNames(e.currentTarget.value)} />
+          <label>
+            手动补充游戏程序名，用逗号或换行分隔
+            <textarea
+              aria-label="游戏程序名"
+              rows={3}
+              value={names}
+              disabled={busy || scanning}
+              onChange={(e) => setNames(e.currentTarget.value)}
+            />
           </label>
-          <label>排除程序名（优先于所有匹配）
-            <textarea aria-label="排除程序名" rows={2} value={excluded} disabled={busy || scanning}
-              onChange={(e) => setExcluded(e.currentTarget.value)} />
+          <label>
+            排除程序名（优先于所有匹配）
+            <textarea
+              aria-label="排除程序名"
+              rows={2}
+              value={excluded}
+              disabled={busy || scanning}
+              onChange={(e) => setExcluded(e.currentTarget.value)}
+            />
           </label>
-          <button type="button" disabled={busy || scanning || (names === session.games && excluded === session.excludedGames)} onClick={() => void save(true)}>
+          <button
+            type="button"
+            disabled={busy || scanning || (names === session.games && excluded === session.excludedGames)}
+            onClick={() => void save(true)}
+          >
             保存游戏列表
           </button>
         </div>
       )}
-      {error && <p role="alert" className="error">{error}</p>}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
     </>
+  )
+}
+
+function ThemePicker() {
+  const [current, choose] = useTheme()
+  return (
+    <div className="themePicker" role="radiogroup" aria-label="界面主题">
+      {themes.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="radio"
+          aria-checked={current === t.id}
+          className="themeCard"
+          title={t.name + ' · ' + t.label}
+          onClick={() => choose(t.id)}
+        >
+          <span
+            className="themeSwatch"
+            aria-hidden
+            style={
+              {
+                '--s0': t.swatch[0],
+                '--s1': t.swatch[1],
+                '--s2': t.swatch[2],
+                '--s3': t.swatch[3],
+              } as CSSProperties
+            }
+          >
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+          <b>{t.name}</b>
+          <small>
+            {t.label} · {t.note}
+          </small>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function LocalMediaCache() {
+  const [stats, setStats] = useState<LocalCacheStats>()
+  const [busy, setBusy] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
+  const [status, setStatus] = useState('')
+  const load = async () => {
+    try {
+      setStats(await localCacheStats())
+    } catch (e) {
+      setStatus(message(e))
+    }
+  }
+  useEffect(() => {
+    void load()
+  }, [])
+  return (
+    <details className="roleSettings">
+      <summary>本机媒体存储管理</summary>
+      <p>
+        看过或播过的图片和视频会按公共频道和私聊对象自动分文件夹保存在本机。点开目录就能按聊天分类自由删文件清空间。
+      </p>
+      {stats && (
+        <p className="tabular" role="status">
+          共缓存 {stats.files} 个文件 · 占用 {format(stats.bytes)}
+        </p>
+      )}
+      <div className="cacheActions">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void openLocalCacheDir().catch((e) => setStatus(message(e)))}
+        >
+          <FolderOpen />
+          打开总缓存文件夹
+        </button>
+        <button type="button" disabled={busy} onClick={() => void load()}>
+          刷新统计
+        </button>
+        <button
+          type="button"
+          className={confirmClear ? 'destructive' : ''}
+          disabled={busy || (stats ? stats.files === 0 : false)}
+          onClick={() => {
+            if (!confirmClear) {
+              setConfirmClear(true)
+              return
+            }
+            setBusy(true)
+            setConfirmClear(false)
+            setStatus('')
+            void clearLocalCache()
+              .then((removed) => {
+                setStatus('已清理 ' + removed + ' 个本地缓存文件')
+                return load()
+              })
+              .catch((e) => setStatus(message(e)))
+              .finally(() => setBusy(false))
+          }}
+        >
+          <Trash2 />
+          {confirmClear ? '确认全部清理' : '全部清理'}
+        </button>
+      </div>
+      {stats && stats.folders.length > 0 && (
+        <div className="cacheFolders">
+          {stats.folders.map((folder) => (
+            <div key={folder.name} className="cacheFolderRow">
+              <div>
+                <b>{folder.name}</b>
+                <small className="tabular">
+                  {folder.files} 个文件 · {format(folder.bytes)}
+                </small>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void openLocalCacheDir(folder.name).catch((e) => setStatus(message(e)))}
+              >
+                <FolderOpen />
+                打开
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {status && <p role="status">{status}</p>}
+    </details>
   )
 }
 
@@ -341,9 +586,13 @@ export function Settings({
           <p>仅影响本机提示音，不改变队友人声和直播音量。</p>
         </div>
       )}
-      {page === 'keys' && <Shortcuts keys={session.keys} />}
+      {page === 'keys' && <Shortcuts session={session} />}
       {page === 'device' && (
         <div className="settingsPage" key="device">
+          <div className="settingGroup">
+            <h4>外观</h4>
+            <ThemePicker />
+          </div>
           <ClientUpdate settings />
           {windows && (
             <>
@@ -355,7 +604,45 @@ export function Settings({
                   change={() => session.setOverlay(!session.overlay)}
                 />
               </div>
-              <p>在前台屏幕左上角显示正在说话的队友。鼠标可点穿，独占全屏游戏可能看不到。</p>
+              <p>在前台屏幕角落显示正在说话的队友，自动跟随当前主题配色。鼠标可点穿，独占全屏游戏可能看不到。</p>
+              <div className="overlayPrefs">
+                <label className="line setting">
+                  <span>浮窗位置</span>
+                  <select
+                    aria-label="浮窗位置"
+                    value={session.overlayCorner}
+                    onChange={(e) => session.setOverlayCorner(e.target.value as OverlayCorner)}
+                  >
+                    <option value="top-left">左上</option>
+                    <option value="top-right">右上</option>
+                    <option value="bottom-left">左下</option>
+                    <option value="bottom-right">右下</option>
+                  </select>
+                </label>
+                <div className="soundLevel">
+                  <label className="line" htmlFor="overlay-opacity">
+                    <span>浮窗透明度</span>
+                    <b className="tabular">{session.overlayOpacity}%</b>
+                  </label>
+                  <input
+                    id="overlay-opacity"
+                    type="range"
+                    aria-label="浮窗透明度"
+                    min="50"
+                    max="100"
+                    value={session.overlayOpacity}
+                    onChange={(e) => session.setOverlayOpacity(+e.target.value)}
+                  />
+                </div>
+                <div className="line setting">
+                  <span>在浮窗显示自身开/闭麦状态</span>
+                  <Switch
+                    label="在浮窗显示自身开/闭麦状态"
+                    active={session.overlaySelfStatus}
+                    change={() => session.setOverlaySelfStatus(!session.overlaySelfStatus)}
+                  />
+                </div>
+              </div>
               <div className="line setting">
                 <strong>游戏模式</strong>
                 <Switch
@@ -366,37 +653,29 @@ export function Settings({
               </div>
               <p>窗口退到后台时暂停观看画面、聊天视频和界面动画，保留语音和自己发出的直播。回到窗口后恢复直播画面。</p>
               <GameDetection session={session} />
+              <LocalMediaCache />
             </>
           )}
           {profile.roles?.profileEditing && <ProfileSettings session={session} />}
           {profile.roles && <RoleSettings session={session} />}
-          {profile.owner && profile.roles?.manageMembers && <MemberSettings session={session} /> }
+          {profile.owner && profile.roles?.manageMembers && <MemberSettings session={session} />}
           {profile.owner && profile.roles?.storageStatus && <StorageStatus session={session} />}
           {profile.owner && profile.roles?.offlineInventory && <OfflineInventory session={session} />}
-          {profile.owner && session.videoProtection && <details className="roleSettings">
-            <summary>服务端视频保护</summary>
-            {session.videoProtection.rtpMbps === undefined ? <p>暂无可用的实时媒体指标，不按旧数据执行新的视频干预。</p> :
-              <p>出站 RTP {session.videoProtection.rtpMbps.toFixed(1)} Mbps · LiveKit 进程 CPU {session.videoProtection.mediaCPUCores?.toFixed(2)} 核</p>}
-            <p>出站 RTP 不代表机器的全部上传流量。</p>
-          </details>}
+          {profile.owner && session.videoProtection && (
+            <details className="roleSettings">
+              <summary>服务端视频保护</summary>
+              {session.videoProtection.rtpMbps === undefined ? (
+                <p>暂无可用的实时媒体指标，不按旧数据执行新的视频干预。</p>
+              ) : (
+                <p>
+                  出站 RTP {session.videoProtection.rtpMbps.toFixed(1)} Mbps · LiveKit 进程 CPU{' '}
+                  {session.videoProtection.mediaCPUCores?.toFixed(2)} 核
+                </p>
+              )}
+              <p>出站 RTP 不代表机器的全部上传流量。</p>
+            </details>
+          )}
           {session.profile.owner && <ServerUpdate session={session} />}
-          <label className="line setting">
-            <strong>直播优先</strong>
-            <select
-              aria-label="直播优先"
-              value={session.voice.priority}
-              onChange={(e) => session.voice.setPriority(e.target.value === 'detail' ? 'detail' : 'motion')}
-            >
-              <option value="motion">流畅优先</option>
-              <option value="detail">清晰优先</option>
-            </select>
-          </label>
-          <p>
-            {session.voice.priority === 'motion'
-              ? '优先保留 60 帧，到 720p 后再降到 30 帧。'
-              : '优先保留分辨率，先降到 30 帧。'}
-            下次共享画面时生效。
-          </p>
           <div className="line">
             <strong>减少动态效果</strong>
             <Switch

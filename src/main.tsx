@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import './themes'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import { listen } from '@tauri-apps/api/event'
 import { streamOf } from './room'
@@ -44,13 +45,16 @@ import { ServerCountdown } from './updates'
 import { MemberPanel, Roster, Stage, Player } from './lobby'
 import { Modal, Settings } from './options'
 import { chimes, type Effects } from './cues'
-import { presets } from './room'
+import { presets, saveCodec, storedCodec, type StreamCodec } from './room'
 import { download, format, message, type Stored, type Status } from './files'
 import { Direct, type Incoming } from './direct'
 import { windows, windowList } from './audio'
-import mark from '../mark.svg'
+import { Mark } from './art'
+import { Splitter, useWidth } from './resize'
+import { withViewTransition } from './themes'
 import './style.css'
 import './channels.css'
+import './shell.css'
 
 function Hub({ session, leave, forget, notice }: HubProps) {
   const [side, setSide] = useState(() => innerWidth > 700)
@@ -65,18 +69,21 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     setDialog('settings')
   }
   const { voice: v, api, profile } = session
-  const streamQuality = v.quality
+  const streamTelemetry = v.telemetry
   const self = v.room.localParticipant
   const others = profile.members.filter((n) => n !== profile.user)
   const peers = session.bus.remoteParticipants
   const inVoice = !!session.voiceId && !session.switching
+  const [sideWidth, setSideWidth] = useWidth('squadhub.side')
+  const [pinWidth, setPinWidth] = useWidth('squadhub.pin')
   useEffect(() => {
     if (!windows) return
     const background = () => session.setBackground(true)
     const update = () => session.setBackground(document.hidden || !document.hasFocus())
     // WebView2 can keep the document visible while the native tray window is hidden.
-    const unlisten = listen<boolean>('squad-background', ({payload}) => session.setBackground(payload))
-      .catch(() => undefined)
+    const unlisten = listen<boolean>('squad-background', ({ payload }) =>
+      session.setBackground(payload),
+    ).catch(() => undefined)
     window.addEventListener('blur', background)
     window.addEventListener('focus', update)
     document.addEventListener('visibilitychange', update)
@@ -100,7 +107,9 @@ function Hub({ session, leave, forget, notice }: HubProps) {
   const [dialog, setDialog] = useState(''),
     [quality, setQuality] = useState(0),
     [rate, setRate] = useState(25),
-    [sound, setSound] = useState(true)
+    [sound, setSound] = useState(true),
+    [simulcast, setSimulcast] = useState(false),
+    [codec, setCodec] = useState<StreamCodec>(storedCodec)
   const [to, setTo] = useState(others[0] ?? ''),
     [files, setFiles] = useState<Stored[]>([]),
     [storage, setStorage] = useState(profile.storage)
@@ -194,19 +203,26 @@ function Hub({ session, leave, forget, notice }: HubProps) {
   const mic = self.isMicrophoneEnabled
   const [sources, setSources] = useState<[number, string][]>([]),
     [pid, setPid] = useState(0)
+  const refreshSources = () => {
+    if (!windows) return
+    void windowList()
+      .then(setSources)
+      .catch((e) => notice(message(e)))
+  }
   const showShare = () => {
     if (session.videoLimited) return notice('服务端繁忙，暂不新开视频')
     setPid(windows ? -1 : 0)
     setSources([])
     setDialog('share')
-    if (windows)
-      void windowList()
-        .then(setSources)
-        .catch((e) => notice(message(e)))
+    refreshSources()
   }
   function openTab(next: 'voice' | 'files' | 'chat') {
-    setTab(next)
-    if (innerWidth <= 700) setSide(false)
+    const apply = () => {
+      setTab(next)
+      if (innerWidth <= 700) setSide(false)
+    }
+    if (next !== tab) withViewTransition(apply)
+    else apply()
   }
   async function choose(c: Channel) {
     if (c.kind === 'text') {
@@ -243,92 +259,135 @@ function Hub({ session, leave, forget, notice }: HubProps) {
         : '开麦'
   const deafLabel = v.deaf ? '恢复声音' : '耳机静音'
   const liveCount = live.length + Number(v.sharing)
+  // While a stream fills the stage, the controls float over it instead of the sidebar.
+  const cinema = tab === 'voice' && (v.sharing || !!v.watching)
+  const controls = inVoice ? (
+    <div className="dock">
+      <button
+        className={'call ' + (mic ? '' : 'muted')}
+        aria-label={micLabel}
+        title={micLabel}
+        data-tip={micLabel}
+        disabled={v.ptt || v.listenOnly}
+        onClick={() => v.toggleMic()}
+      >
+        {mic ? <Mic /> : <MicOff />}
+        {v.ptt && !v.listenOnly && <small>{keyName(session.keys.bindings.talk)}</small>}
+      </button>
+      <button
+        className={'call ' + (v.deaf ? 'muted' : '')}
+        aria-label={deafLabel}
+        title={deafLabel}
+        data-tip={deafLabel}
+        onClick={() => v.deafen()}
+      >
+        {v.deaf ? <HeadphoneOff /> : <Headphones />}
+      </button>
+      <button
+        className="call"
+        title="声音板"
+        data-tip="声音板"
+        aria-label="声音板"
+        onClick={() => setDialog('board')}
+      >
+        <Music2 />
+      </button>
+      {v.listenOnly ? (
+        <span className="listenBadge">仅收听</span>
+      ) : (
+        <>
+          <button
+            className={'call' + (v.camera ? ' recording' : '')}
+            aria-pressed={v.camera}
+            aria-label={v.camera ? '关闭摄像头' : '开启摄像头'}
+            data-tip={v.camera ? '关闭摄像头' : v.sharing ? '请先停止屏幕共享' : '开启摄像头'}
+            title={v.camera ? '关闭摄像头' : '开启摄像头'}
+            disabled={cameraBusy || (!v.camera && (v.sharing || session.videoLimited))}
+            onClick={() => void camera()}
+          >
+            <Video />
+          </button>
+          <button
+            className={'sendScreen ' + (v.sharing && !v.camera ? 'stop' : '')}
+            disabled={cameraBusy || v.camera || (session.videoLimited && !v.sharing)}
+            title={v.camera ? '请先关闭摄像头' : v.sharing ? '停止共享' : '共享画面'}
+            onClick={() => (v.sharing ? void v.stopShare() : showShare())}
+          >
+            {v.sharing && !v.camera ? <Square /> : <MonitorUp />}
+            <span>{v.sharing && !v.camera ? '停止共享' : '共享画面'}</span>
+          </button>
+        </>
+      )}
+      <span className="vertical" />
+      <button
+        className="hang"
+        aria-label="离开频道"
+        data-tip="离开频道"
+        title="离开频道"
+        onClick={() => void session.move('')}
+      >
+        <PhoneOff />
+      </button>
+    </div>
+  ) : (
+    <button
+      className="joinVoice"
+      disabled={session.switching}
+      onClick={() => void choose(session.channels.find((c) => c.id === 'lobby')!)}
+    >
+      <Phone />
+      {session.switching ? '正在切换语音…' : '加入小队大厅'}
+    </button>
+  )
   return (
     <main
       className={'app ' + (side ? 'withSide' : '') + (session.saving ? ' reduce' : '')}
+      data-view={tab}
+      style={sideWidth ? ({ '--side-w': sideWidth + 'px' } as CSSProperties) : undefined}
       data-game-mode={session.saving ? 'background' : session.gameMode ? 'ready' : undefined}
       onPointerDown={() => {
         if (inVoice && !v.room.canPlaybackAudio) void v.room.startAudio().catch(() => {})
       }}
     >
-      <nav className="rail" aria-label="主导航">
-        <button
-          className="hubMark"
-          aria-label="小队首页"
-          title={session.current?.name ?? '加入小队大厅'}
-          aria-current={tab === 'voice' ? 'page' : undefined}
-          onClick={() => void choose(session.current ?? session.channels.find((c) => c.id === 'lobby')!)}
-        >
-          <img src={mark} alt="" />
-        </button>
-        <span className="divider" />
-        <button
-          className="railButton"
-          aria-label="文字聊天"
-          title="文字聊天"
-          aria-current={tab === 'chat' ? 'page' : undefined}
-          onClick={() => openTab('chat')}
-        >
-          <MessageSquare />
-          {unread && <i />}
-        </button>
-        <button
-          className="railButton"
-          aria-label="文件传输"
-          title="文件传输"
-          aria-current={tab === 'files' ? 'page' : undefined}
-          onClick={() => openTab('files')}
-        >
-          <FolderOpen />
-          {progress && <i />}
-        </button>
-        <span className="spacer" />
-        <button
-          className="railBottom"
-          aria-label={cueTitle}
-          title={cueTitle}
-          onClick={() => {
-            change({ muted: !effects.muted })
-            if (effects.muted) chimes.play('on')
-          }}
-        >
-          {effects.muted ? <BellOff /> : <Bell />}
-        </button>
-        {!side && (
-          <button
-            className="railBottom gear"
-            aria-label="用户设置"
-            title="用户设置"
-            onClick={() => configure('audio')}
-          >
-            <Gear />
-          </button>
-        )}
-      </nav>
-      {side && (
-        <>
-          <button className="curtain" onClick={() => setSide(false)} aria-label="收起侧栏" />
-          <Roster
-            session={session}
-            watch={watch}
-            edit={setExpand}
-            settings={configure}
-            choose={(c) => void choose(c)}
-            manage={manage}
-            textId={textChannel.id}
-            tab={tab}
-          />
-        </>
-      )}
-      <section className="mainPane">
-        {session.videoProtection?.phase === 'warning' && <p className="videoProtection" role="status">
-          服务端视频压力持续偏高，请优先保留语音并减少直播画质或路数。
-        </p>}
-        {session.videoLimited && <p className="videoProtection" role="status">
-          服务端正在保护语音，暂不新开视频。恢复后如仍不能开播，请重新加入语音房。
-        </p>}
-        <ServerCountdown session={session} />
-        <header>
+      <header>
+        <nav className="rail" aria-label="主导航">
+          <Mark className="brandMark" />
+          <div className="modes">
+            <button
+              className="hubMark"
+              aria-label="小队首页"
+              title={session.current?.name ?? '加入小队大厅'}
+              aria-current={tab === 'voice' ? 'page' : undefined}
+              onClick={() => void choose(session.current ?? session.channels.find((c) => c.id === 'lobby')!)}
+            >
+              <Volume2 />
+              <span>语音</span>
+            </button>
+            <button
+              className="railButton"
+              aria-label="文字聊天"
+              title="文字聊天"
+              aria-current={tab === 'chat' ? 'page' : undefined}
+              onClick={() => openTab('chat')}
+            >
+              <MessageSquare />
+              <span>聊天</span>
+              {unread && <i />}
+            </button>
+            <button
+              className="railButton"
+              aria-label="文件传输"
+              title="文件传输"
+              aria-current={tab === 'files' ? 'page' : undefined}
+              onClick={() => openTab('files')}
+            >
+              <FolderOpen />
+              <span>文件</span>
+              {progress && <i />}
+            </button>
+          </div>
+        </nav>
+        <div className="bar">
           <button
             className="icon panelToggle"
             title="成员列表"
@@ -381,34 +440,142 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             {peers.size + 1} 人在线
           </span>
           <button
-            className="icon"
-            aria-label="声音设置"
-            title="声音设置"
-            onClick={() => configure('audio')}
+            className="icon cueToggle"
+            aria-label={cueTitle}
+            title={cueTitle}
+            onClick={() => {
+              change({ muted: !effects.muted })
+              if (effects.muted) chimes.play('on')
+            }}
           >
+            {effects.muted ? <BellOff /> : <Bell />}
+          </button>
+          {!side && (
+            <button
+              className="icon gear"
+              aria-label="用户设置"
+              title="用户设置"
+              onClick={() => configure('audio')}
+            >
+              <Gear />
+            </button>
+          )}
+          <button className="icon" aria-label="声音设置" title="声音设置" onClick={() => configure('audio')}>
             <AudioLines />
           </button>
-        </header>
-        {streamQuality && (
-          <div className="streamQuality" role="status" data-limited={streamQuality.reason !== 'none'}>
+        </div>
+      </header>
+      {side && (
+        <>
+          <button className="curtain" onClick={() => setSide(false)} aria-label="收起侧栏" />
+          <Roster
+            session={session}
+            watch={watch}
+            edit={setExpand}
+            settings={configure}
+            choose={(c) => void choose(c)}
+            manage={manage}
+            textId={textChannel.id}
+            tab={tab}
+            controls={cinema ? undefined : controls}
+          />
+          <Splitter
+            label="调整侧栏宽度"
+            className="sideSplit"
+            width={sideWidth}
+            min={240}
+            max={(box) => Math.min(400, box.width * 0.42)}
+            box={(handle) => handle.closest('.app')}
+            set={setSideWidth}
+          />
+        </>
+      )}
+      <section className="mainPane">
+        {session.videoProtection?.phase === 'warning' && (
+          <p className="videoProtection" role="status">
+            服务端视频压力持续偏高，请优先保留语音并减少直播画质或路数。
+          </p>
+        )}
+        {session.videoLimited && (
+          <p className="videoProtection" role="status">
+            服务端正在保护语音，暂不新开视频。恢复后如仍不能开播，请重新加入语音房。
+          </p>
+        )}
+        <ServerCountdown session={session} />
+        {streamTelemetry && (
+          <div
+            className="streamQuality"
+            role="status"
+            data-limited={streamTelemetry.reason !== 'none'}
+            title={streamTelemetry.encoder ? '编码器：' + streamTelemetry.encoder : undefined}
+          >
             <Radio />
-            <b>我的直播 · {streamQuality.current.height}p{streamQuality.current.fps}</b>
-            <span>
-              {{ none: '正常', bandwidth: '网络受限', cpu: 'CPU 受限', other: '帧率受限' }[streamQuality.reason]}
+            <b className="tabular">
+              我的直播 · {streamTelemetry.width}×{streamTelemetry.height} · {streamTelemetry.fps} FPS
+            </b>
+            <span className="tabular">
+              {streamTelemetry.mbps > 0 ? streamTelemetry.mbps.toFixed(1) + ' Mbps' : '满血锁定'}
+              {streamTelemetry.hardware === true
+                ? ' · 硬编'
+                : streamTelemetry.hardware === false
+                  ? ' · 软编' + (streamTelemetry.encoder ? '(' + streamTelemetry.encoder.slice(0, 12) + ')' : '')
+                  : streamTelemetry.encoder
+                    ? ' · ' + streamTelemetry.encoder.slice(0, 18)
+                    : ''}
             </span>
-            {streamQuality.warning && (
+            {streamTelemetry.reason !== 'none' && (
               <strong>
-                {streamQuality.reason === 'cpu'
-                  ? 'CPU 负载过高，直播可能卡顿'
-                  : '网络不足，直播可能卡顿'}
+                {
+                  {
+                    bandwidth: '上行带宽受限',
+                    cpu: '编码负载偏高',
+                    other: '编码受限',
+                    none: '',
+                  }[streamTelemetry.reason]
+                }
               </strong>
+            )}
+            {windows && v.sharing && !v.camera && (
+              <label className="streamAudioWrap">
+                <Volume2 />
+                <select
+                  className="streamAudioPick"
+                  aria-label="切换直播声音来源"
+                  disabled={v.audioSwitching}
+                  value={v.shareAudioPid}
+                  onFocus={refreshSources}
+                  onMouseDown={refreshSources}
+                  onChange={(e) => void v.switchShareAudio(+e.target.value)}
+                >
+                  <option value={-1}>系统声音 · 排除 SquadHub</option>
+                  <option value={0}>关闭直播声音</option>
+                  {sources.length > 0 && (
+                    <optgroup label="只录单个应用">
+                      {sources.map(([id, name]) => (
+                        <option key={id} value={id}>
+                          {name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
             )}
           </div>
         )}
         {tab === 'voice' ? (
-          <Stage session={session} edit={setExpand} select={watch} settings={() => configure('audio')} />
+          <Stage
+            session={session}
+            edit={setExpand}
+            select={watch}
+            settings={() => configure('audio')}
+            controls={cinema ? controls : undefined}
+          />
         ) : tab === 'chat' ? (
-          <div className="chatPane">
+          <div
+            className="chatPane"
+            style={pinWidth ? ({ '--pin-w': pinWidth + 'px' } as CSSProperties) : undefined}
+          >
             {inVoice && v.watching && (
               <div className="pinnedStream">
                 <Player v={v} />
@@ -420,6 +587,17 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                   </button>
                 </div>
               </div>
+            )}
+            {inVoice && v.watching && (
+              <Splitter
+                label="调整直播和聊天的宽度"
+                className="pinSplit"
+                width={pinWidth}
+                min={300}
+                max={(box) => box.width - 320}
+                box={(handle) => handle.closest('.chatPane')}
+                set={setPinWidth}
+              />
             )}
             <Chat key={textChannel.id} session={session} channel={textChannel} />
           </div>
@@ -528,7 +706,12 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                 <button
                   title="下载"
                   disabled={!!progress || !storage}
-                  onClick={() => void job((s) => download(api, f, update, s, () => session.beginTransfer()), '下载操作已完成')}
+                  onClick={() =>
+                    void job(
+                      (s) => download(api, f, update, s, () => session.beginTransfer()),
+                      '下载操作已完成',
+                    )
+                  }
                 >
                   <ArrowDownToLine />
                 </button>
@@ -551,86 +734,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             </button>
           </div>
         )}
-        <footer>
-          {inVoice ? (
-            <div className="dock">
-              <button
-                className={'call ' + (mic ? '' : 'muted')}
-                aria-label={micLabel}
-                title={micLabel}
-                data-tip={micLabel}
-                disabled={v.ptt || v.listenOnly}
-                onClick={() => v.toggleMic()}
-              >
-                {mic ? <Mic /> : <MicOff />}
-                {v.ptt && !v.listenOnly && <small>{keyName(session.keys.bindings.talk)}</small>}
-              </button>
-              <button
-                className={'call ' + (v.deaf ? 'muted' : '')}
-                aria-label={deafLabel}
-                title={deafLabel}
-                data-tip={deafLabel}
-                onClick={() => v.deafen()}
-              >
-                {v.deaf ? <HeadphoneOff /> : <Headphones />}
-              </button>
-              <button
-                className="call"
-                title="声音板"
-                data-tip="声音板"
-                aria-label="声音板"
-                onClick={() => setDialog('board')}
-              >
-                <Music2 />
-              </button>
-              {v.listenOnly ? (
-                <span className="listenBadge">仅收听</span>
-              ) : (
-                <>
-                  <button
-                    className={'call' + (v.camera ? ' recording' : '')}
-                    aria-pressed={v.camera}
-                    aria-label={v.camera ? '关闭摄像头' : '开启摄像头'}
-                    data-tip={v.camera ? '关闭摄像头' : v.sharing ? '请先停止屏幕共享' : '开启摄像头'}
-                    title={v.camera ? '关闭摄像头' : '开启摄像头'}
-                    disabled={cameraBusy || (!v.camera && (v.sharing || session.videoLimited))}
-                    onClick={() => void camera()}
-                  >
-                    <Video />
-                  </button>
-                  <button
-                    className={'sendScreen ' + (v.sharing && !v.camera ? 'stop' : '')}
-                    disabled={cameraBusy || v.camera || (session.videoLimited && !v.sharing)}
-                    title={v.camera ? '请先关闭摄像头' : v.sharing ? '停止共享' : '共享画面'}
-                    onClick={() => (v.sharing ? void v.stopShare() : showShare())}
-                  >
-                    {v.sharing && !v.camera ? <Square /> : <MonitorUp />}
-                    <span>{v.sharing && !v.camera ? '停止共享' : '共享画面'}</span>
-                  </button>
-                </>
-              )}
-              <span className="vertical" />
-              <button
-                className="hang"
-                aria-label="离开频道"
-                data-tip="离开频道"
-                title="离开频道"
-                onClick={() => void session.move('')}
-              >
-                <PhoneOff />
-              </button>
-            </div>
-          ) : (
-            <button
-              className="joinVoice"
-              disabled={session.switching}
-              onClick={() => void choose(session.channels.find((c) => c.id === 'lobby')!)}
-            >
-              <Phone />
-              {session.switching ? '正在切换语音…' : '加入小队大厅'}
-            </button>
-          )}
-        </footer>
+        {!side && !cinema && <footer>{controls}</footer>}
       </section>
       {expand && (
         <MemberPanel
@@ -661,8 +765,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
       {dialog === 'share' && (
         <Modal title="共享画面" close={close}>
           <p>
-            {v.priority === 'motion' ? '流畅优先' : '清晰优先'} · 所选画质为上限，最低 360p30。
-            可在用户设置的“本机”页更改直播优先选项。
+            默认纯单层零拷贝硬编满血直推，锁定所选分辨率（按本机 16:9 / 16:10 比例规整），不自动降成 540p 或 360p。
           </p>
           <div className="choices">
             {presets.map((p, i) => (
@@ -678,6 +781,22 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               </button>
             ))}
           </div>
+          <label className="line">
+            视频编码
+            <select
+              aria-label="视频编码"
+              value={codec}
+              onChange={(e) => {
+                const next = e.target.value as StreamCodec
+                setCodec(next)
+                saveCodec(next)
+              }}
+            >
+              <option value="h264">H.264（通用默认）</option>
+              <option value="av1">AV1（40系/780M 硬编推荐，省码率）</option>
+              <option value="vp9">VP9（高分屏幕清晰度好）</option>
+            </select>
+          </label>
           <label className="line" htmlFor="rate">
             码率上限 <b>{rate} Mbps</b>
           </label>
@@ -696,17 +815,29 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             </span>
             同时分享声音
           </label>
+          <label className="check">
+            <input type="checkbox" checked={simulcast} onChange={(e) => setSimulcast(e.target.checked)} />
+            <span>
+              <Check />
+            </span>
+            为弱网观众额外附带一层 540p 省流流（默认关闭，单层最稳）
+          </label>
           {windows && sound && (
             <label className="line">
               声音来源
-              <select aria-label="声音来源" value={pid} onChange={(e) => setPid(+e.target.value)}>
+              <select
+                aria-label="声音来源"
+                value={pid}
+                onFocus={refreshSources}
+                onChange={(e) => setPid(+e.target.value)}
+              >
                 <option value={-1}>系统声音，排除 SquadHub</option>
-                <optgroup label="高级 · 只录所选游戏">
-                {sources.map(([id, name]) => (
-                  <option key={id + name} value={id}>
-                    {name} · {id}
-                  </option>
-                ))}
+                <optgroup label="只录单个应用（正在出声的排在前面）">
+                  {sources.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
                 </optgroup>
               </select>
             </label>
@@ -714,16 +845,18 @@ function Hub({ session, leave, forget, notice }: HubProps) {
           <p>
             {!sound
               ? '只共享画面，不采集应用声音。'
-              : pid === -1 ? '会分享其他应用和通知的声音。只想分享游戏时，请在高级选项中选择游戏窗口。' : pid
-                ? '将通过 WASAPI 采集所选应用及子进程声音。下一步请选择相同游戏的画面。'
-                : '在系统弹窗中选择游戏窗口并勾选分享音频。若系统不支持，将只共享画面。'}
+              : pid === -1
+                ? '会分享其他应用和通知的声音。只想分享游戏时，请在高级选项中选择游戏窗口。'
+                : pid
+                  ? '将通过 WASAPI 采集所选应用及子进程声音。下一步请选择相同游戏的画面。'
+                  : '在系统弹窗中选择游戏窗口并勾选分享音频。若系统不支持，将只共享画面。'}
           </p>
           <button
             className="primary full"
             onClick={() => {
               close()
               if (session.videoLimited) return notice('服务端繁忙，暂不新开视频')
-              void v.share(quality, sound, rate, pid).catch((e) => notice(message(e)))
+              void v.share(quality, sound, rate, pid, simulcast, codec).catch((e) => notice(message(e)))
             }}
           >
             选择窗口
@@ -757,13 +890,10 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               setOffline(undefined)
               if (peers.has(to)) send(offline)
               else
-                void job(
-                  async (s) => {
-                    await session.beginTransfer()
-                    await api.upload(offline, to, update, s, () => !session.online || peers.has(to))
-                  },
-                  '离线文件已送达服务器',
-                )
+                void job(async (s) => {
+                  await session.beginTransfer()
+                  await api.upload(offline, to, update, s, () => !session.online || peers.has(to))
+                }, '离线文件已送达服务器')
             }}
           >
             {peers.has(to) ? '改用直传' : '确认离线投递'}

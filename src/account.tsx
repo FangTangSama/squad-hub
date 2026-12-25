@@ -4,11 +4,10 @@ import { desktop } from './room'
 import { Session } from './session'
 export type { Session } from './session'
 import { API, message, pause, RequestError } from './files'
-import { saveLogin, getLogin, forgetLogin, preference, type Login } from './device'
+import { saveLogin, getLogin, forgetLogin, preference, defaultServer, type Login } from './device'
 import { chimes } from './cues'
-import { World } from './art'
+import { Avatar, Mark, World } from './art'
 import { ClientUpdate, UpdateContext, useWindowsUpdate } from './updates'
-import mark from '../mark.svg'
 
 export type HubProps = {
   session: Session
@@ -31,7 +30,9 @@ function SignIn({
   forget: () => Promise<void>
 }) {
   const [server, setServer] = useState(
-    desktop || location.port === '5173' ? preference('server') || '' : location.origin,
+    desktop || location.port === '5173'
+      ? preference('server') || defaultServer
+      : location.origin,
   )
   const [secret, setSecret] = useState(''),
     [reveal, setReveal] = useState(false)
@@ -49,10 +50,30 @@ function SignIn({
     <main className="login">
       <World />
       <div className="wordmark">
-        <img src={mark} alt="" />
+        <Mark />
         SquadHub
       </div>
-      <form className="auth" onSubmit={submit}>
+      <div className="authShell">
+        <aside className="authShowcase" aria-hidden>
+          <div className="showRoom">
+            {[1, 0, 2, 3, 4, 5].map((i, n) => (
+              <span key={i} className={'showTile' + (n === 1 ? ' talking' : '')}>
+                <Avatar index={i} />
+                <i />
+              </span>
+            ))}
+          </div>
+          <div className="showCopy">
+            <b>SquadHub</b>
+            <p>只属于你们几个人的开黑频道</p>
+            <ul>
+              <li>低延迟语音</li>
+              <li>屏幕直播</li>
+              <li>文件直传</li>
+            </ul>
+          </div>
+        </aside>
+        <form className="auth" onSubmit={submit}>
         {busy && (!secret || quick) ? (
           <div className="loading">
             <LoaderCircle className="spin" />
@@ -63,7 +84,13 @@ function SignIn({
           <>
             <div className="authTitle">
               <h1>{quick ? '欢迎回来，' + saved.user : '加入语音频道'}</h1>
-              <p>{quick ? new URL(saved.server).host : '输入小队地址和你的个人密钥'}</p>
+              <p>
+                {quick
+                  ? new URL(saved.server).host
+                  : defaultServer && server === defaultServer
+                    ? '已内置小队服务器，输入个人密钥即可加入'
+                    : '输入小队地址和你的个人密钥'}
+              </p>
             </div>
             {!quick && (
               <>
@@ -91,6 +118,7 @@ function SignIn({
                       required
                       type={reveal ? 'text' : 'password'}
                       disabled={busy}
+                      autoFocus={!!server}
                       placeholder="粘贴成员密钥"
                       autoComplete="off"
                       autoCapitalize="none"
@@ -152,6 +180,7 @@ function SignIn({
                   type="button"
                   onClick={() => {
                     setSecret('')
+                    if (!server && defaultServer) setServer(defaultServer)
                     void forget()
                   }}
                   disabled={busy}
@@ -162,7 +191,8 @@ function SignIn({
             )}
           </>
         )}
-      </form>
+        </form>
+      </div>
     </main>
   )
 }
@@ -185,7 +215,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
 
   async function clear() {
     await forgetLogin()
-    updates.select('')
+    updates.select(defaultServer)
     setSaved(undefined)
   }
   async function enter(url: string, key: string, remember: boolean, restoring = false) {

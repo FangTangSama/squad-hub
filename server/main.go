@@ -31,7 +31,7 @@ import (
 var frontend embed.FS
 var b64 = base64.RawURLEncoding
 
-var serverVersion = "0.5.1"
+var serverVersion = "0.7.9"
 
 const minClient = "0.4.0"
 
@@ -53,21 +53,24 @@ type config struct {
 	Members                      map[string]string
 	Overload                     overloadConfig `json:"Overload,omitempty"`
 	MemberLimit                  int            `json:"MemberLimit,omitempty"`
+	MediaCacheGiB                int            `json:"MediaCacheGiB,omitempty"`
 }
 type hub struct {
 	config
-	dir        string
-	release    string
-	db         *sql.DB
-	locks      [64]sync.Mutex
-	channels   channelState
-	roles      roleState
-	membership membership
-	rtc        map[string]map[uint64]context.CancelFunc
-	rtcID      uint64
-	updates    rollout
-	overload   overloadState
-	boot       string
+	dir             string
+	release         string
+	db              *sql.DB
+	locks           [64]sync.Mutex
+	cacheMu         sync.Mutex
+	mediaCacheLimit int64
+	channels        channelState
+	roles           roleState
+	membership      membership
+	rtc             map[string]map[uint64]context.CancelFunc
+	rtcID           uint64
+	updates         rollout
+	overload        overloadState
+	boot            string
 }
 
 func random(n int) string {
@@ -164,6 +167,14 @@ func loadHub(dir string) (*hub, error) {
 	if err := validateMemberLimit(h.MemberLimit); err != nil {
 		return nil, err
 	}
+	if h.MediaCacheGiB < 0 || h.MediaCacheGiB > maxMediaCacheGiB {
+		return nil, errors.New("invalid MediaCacheGiB")
+	}
+	if h.MediaCacheGiB == 0 {
+		h.mediaCacheLimit = defaultMediaCacheLimit
+	} else {
+		h.mediaCacheLimit = int64(h.MediaCacheGiB) << 30
+	}
 	for _, key := range h.Members {
 		if len(key) < 32 {
 			return nil, errors.New("invalid member key")
@@ -177,6 +188,12 @@ func loadHub(dir string) (*hub, error) {
 	_, e = h.db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, sender TEXT, recipient TEXT, name TEXT, bytes INTEGER, sha TEXT, ready INTEGER DEFAULT 0, created INTEGER); CREATE INDEX IF NOT EXISTS files_inventory ON files(ready)")
 	if e == nil {
 		e = h.initChannels()
+	}
+	if e == nil {
+		e = h.initMediaCache()
+	}
+	if e == nil {
+		e = h.initSoundboard()
 	}
 	if e == nil {
 		e = h.loadMembers()
@@ -272,6 +289,7 @@ func (h *hub) routes() http.Handler {
 	m.HandleFunc("GET /api/overload", h.auth(h.overloadStatus))
 	m.HandleFunc("POST /api/roles", h.auth(h.setRole))
 	h.channelRoutes(m)
+	h.soundboardRoutes(m)
 	h.updateRoutes(m)
 	m.HandleFunc("GET /api/connections", h.auth(connectionPaths(tailStatus, time.Now)))
 	m.HandleFunc("GET /api/files", h.auth(h.list))
@@ -307,8 +325,8 @@ func (h *hub) routes() http.Handler {
 				w.Header().Set("Access-Control-Allow-Origin", o)
 				w.Header().Set("Vary", "Origin")
 				w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PATCH, DELETE, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Tus-Resumable, Upload-Length, Upload-Metadata, Upload-Offset, Range")
-				w.Header().Set("Access-Control-Expose-Headers", "Location, Upload-Offset, Upload-Length, Tus-Resumable, Content-Range")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-None-Match, Tus-Resumable, Upload-Length, Upload-Metadata, Upload-Offset, Range")
+				w.Header().Set("Access-Control-Expose-Headers", "ETag, Location, Upload-Offset, Upload-Length, Tus-Resumable, Content-Range")
 			}
 			if r.Method == "OPTIONS" {
 				w.Header().Set("Tus-Version", "1.0.0")

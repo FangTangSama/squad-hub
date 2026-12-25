@@ -79,7 +79,9 @@ func (h *hub) initChannels() error {
  CREATE INDEX IF NOT EXISTS by_channel ON messages(channel,id);
  CREATE TABLE IF NOT EXISTS chat_media (
  message INTEGER PRIMARY KEY, object TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
- mime TEXT NOT NULL, bytes INTEGER NOT NULL);
+ mime TEXT NOT NULL, bytes INTEGER NOT NULL,
+ expired INTEGER NOT NULL DEFAULT 0, poster TEXT NOT NULL DEFAULT '',
+ poster_bytes INTEGER NOT NULL DEFAULT 0, duration INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS mentions (
  message INTEGER NOT NULL, pos INTEGER NOT NULL, target TEXT NOT NULL, channel TEXT NOT NULL,
  PRIMARY KEY(message,pos));
@@ -104,6 +106,7 @@ func (h *hub) channelRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/channels/{channel}/join", h.auth(h.voiceToken))
 	m.HandleFunc("POST /api/channels/{channel}/messages/media", h.fileRequest(h.auth(h.uploadChatMedia)))
 	m.HandleFunc("GET /api/channels/{channel}/messages/{message}/media", h.fileRequest(h.auth(h.readChatMedia)))
+	m.HandleFunc("GET /api/channels/{channel}/messages/{message}/poster", h.fileRequest(h.auth(h.readChatPoster)))
 	for _, pattern := range []string{"GET /api/channels/{channel}/messages", "POST /api/channels/{channel}/messages",
 		"PATCH /api/channels/{channel}/messages/{message}", "DELETE /api/channels/{channel}/messages/{message}",
 		"POST /api/channels/{channel}/messages/{message}/react"} {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dimensions, ladder, Quality, readStats, sample } from '../src/quality.ts'
+import { dimensions, ladder, Quality, readStats, sample, screenAspect } from '../src/quality.ts'
 
 const top = { height: 1440, fps: 60 }
 const motion = ladder(top, 'motion')
@@ -35,16 +35,83 @@ test('preset ceilings, priorities, nonstandard and tiny sources', () => {
   assert.deepEqual(dimensions(1080, 1920, 720), { width: 406, height: 720 })
 })
 
-test('a quiet desktop needs little bandwidth, a moving 30 fps source is slow for 60 fps', () => {
-  const q = new Quality(ladder(top, 'detail'), 30)
-  assert.equal(repeat(q, 15, { ...good, fps: 2, sourceFps: 2, available: 2e6, bitrate: 5e4 }), 0)
-  assert.equal(repeat(q, 3, { ...good, fps: 30, sourceFps: 30 }), 1)
-  assert.deepEqual(q.current, { height: 1440, fps: 30 })
-  assert.equal(repeat(q, 35, { ...good, fps: 30, sourceFps: 30 }), 0)
+test('screenAspect detection and clean 16:9 / 16:10 resolution snapping', () => {
+  assert.equal(screenAspect(2560, 1600), 16 / 10)
+  assert.equal(screenAspect(1920, 1200), 16 / 10)
+  assert.equal(screenAspect(1440, 900), 16 / 10)
+  assert.equal(screenAspect(1680, 1050), 16 / 10)
+  assert.equal(screenAspect(2560, 1440), 16 / 9)
+  assert.equal(screenAspect(1920, 1080), 16 / 9)
+
+  // Maximized window on 16:10 display (minus taskbar/titlebar) snaps cleanly to 16:10.
+  assert.deepEqual(dimensions(2560, 1520, 360, 16 / 10), { width: 576, height: 360 })
+  assert.deepEqual(dimensions(2560, 1520, 540, 16 / 10), { width: 864, height: 540 })
+  assert.deepEqual(dimensions(2560, 1520, 720, 16 / 10), { width: 1152, height: 720 })
+  assert.deepEqual(dimensions(2560, 1520, 1080, 16 / 10), { width: 1728, height: 1080 })
+  assert.deepEqual(dimensions(2560, 1520, 1440, 16 / 10), { width: 2304, height: 1440 })
+
+  // Maximized window on 16:9 display snaps cleanly to 16:9.
+  assert.deepEqual(dimensions(1920, 1032, 360, 16 / 9), { width: 640, height: 360 })
+  assert.deepEqual(dimensions(1920, 1032, 540, 16 / 9), { width: 960, height: 540 })
+  assert.deepEqual(dimensions(1920, 1032, 720, 16 / 9), { width: 1280, height: 720 })
+  assert.deepEqual(dimensions(1920, 1032, 1080, 16 / 9), { width: 1920, height: 1080 })
+  assert.deepEqual(dimensions(1920, 1032, 1440, 16 / 9), { width: 2560, height: 1440 })
+
+  // Ultrawide and vertical portrait preserve aspect ratio rounded cleanly to multiples of 16.
+  assert.deepEqual(dimensions(3440, 1440, 1080, 16 / 9), { width: 2576, height: 1080 })
+  assert.deepEqual(dimensions(3440, 1440, 1080, 16 / 10), { width: 2576, height: 1080 })
+  assert.deepEqual(dimensions(1080, 1920, 720, 16 / 9), { width: 400, height: 720 })
+  assert.deepEqual(dimensions(1080, 1920, 720, 16 / 10), { width: 400, height: 720 })
+})
+
+test('VFR desktop capture does not false-downgrade and 30 fps hardware cap stays at 30 fps', () => {
+  const vfr = new Quality(motion)
+  assert.equal(repeat(vfr, 20, { ...good, fps: 20, sourceFps: 20 }), 0)
+  assert.equal(repeat(vfr, 20, { ...good, fps: 35, sourceFps: 35 }), 0)
+  assert.equal(repeat(vfr, 20, { ...good, fps: 5, sourceFps: undefined }), 0)
+  assert.equal(vfr.index, 0)
+  assert.equal(vfr.reason, 'none')
+
+  // True encoder lag behind active source triggers downgrade.
+  assert.equal(repeat(vfr, 3, { ...good, fps: 25, sourceFps: 60 }), 1)
+  assert.equal(vfr.reason, 'other')
+  assert.deepEqual(vfr.current, { height: 1080, fps: 60 })
+
+  // 30 fps capped source starts on 30 fps tier and never oscillates back to 60 fps.
+  const capped = new Quality(ladder(top, 'detail'), 30)
+  assert.deepEqual(capped.current, { height: 1440, fps: 30 })
+  assert.equal(repeat(capped, 15, { ...good, fps: 2, sourceFps: 2, available: 2e6, bitrate: 5e4 }), 0)
+  assert.equal(repeat(capped, 35, { ...good, fps: 30, sourceFps: 30 }), 0)
+  assert.deepEqual(capped.current, { height: 1440, fps: 30 })
+
   const floor = new Quality(ladder(top, 'motion', 360))
   repeat(floor, 3, { ...good, reason: 'cpu' })
   assert.equal(floor.warning, true)
   assert.equal(floor.reason, 'cpu')
+})
+
+test('GCC warmup grace ignores early hungry-only probes, honors explicit limits, and resets cleanly', () => {
+  const q = new Quality(motion)
+  // First 5 samples with low GCC availableOutgoingBitrate do not downgrade.
+  assert.equal(repeat(q, 5, { ...good, available: 300000 }), 0)
+  assert.equal(q.reason, 'none')
+  assert.equal(q.index, 0)
+
+  // Sustained hungry bandwidth after warmup triggers downgrade after 3 samples.
+  assert.equal(repeat(q, 3, { ...good, available: 300000 }), 1)
+  assert.equal(q.reason, 'bandwidth')
+  assert.equal(q.index, 1)
+
+  // Reset restores warmup grace for hungry-only probes.
+  q.reset()
+  assert.equal(repeat(q, 5, { ...good, available: 300000 }), 0)
+  assert.equal(q.index, 1)
+
+  // Explicit cpu/bandwidth reason from WebRTC is still honored immediately during warmup.
+  const explicit = new Quality(motion)
+  assert.equal(repeat(explicit, 3, { ...good, reason: 'cpu' }), 1)
+  assert.equal(explicit.reason, 'cpu')
+  assert.equal(explicit.index, 1)
 })
 
 test('one step after three bad samples, sticky floor warning, 15 uninterrupted good samples per upgrade', () => {
@@ -55,7 +122,7 @@ test('one step after three bad samples, sticky floor warning, 15 uninterrupted g
   }
   assert.equal(repeat(q, 3, { ...good, reason: 'cpu' }), 1)
   assert.equal(q.reason, 'cpu')
-  assert.equal(repeat(q, 3, { ...good, fps: 35 }), 1)
+  assert.equal(repeat(q, 3, { ...good, fps: 25, sourceFps: 60 }), 1)
   assert.equal(repeat(q, 3, { ...good, available: 400000 }), 1)
   assert.equal(repeat(q, 30, bad), 2)
   assert.equal(q.warning, true)
@@ -70,6 +137,24 @@ test('one step after three bad samples, sticky floor warning, 15 uninterrupted g
   assert.equal(repeat(q, 30, { ...good, available: 4e6, bitrate: 3.5e6 }), 0)
   assert.equal(repeat(q, 100, good), 4)
   assert.equal(q.index, 0)
+})
+
+test('static and VFR screens recover out of 360p once bandwidth returns', () => {
+  const q = new Quality(motion)
+  repeat(q, 30, bad)
+  assert.equal(q.current.height, 360)
+
+  // Static desktop (sourceFps < 12) recovers after 15 good bandwidth samples.
+  assert.equal(repeat(q, 15, { ...good, fps: 2, sourceFps: 2, bitrate: 1e5 }), 1)
+  assert.equal(q.current.height, 540)
+
+  // Track-generator stream with undefined sourceFps also recovers.
+  assert.equal(repeat(q, 15, { ...good, fps: 5, sourceFps: undefined, bitrate: 1e5 }), 1)
+  assert.equal(q.current.height, 720)
+
+  // Borderline encoder FPS (between 72% downgrade and 80% recovery gates) holds steady without upgrading.
+  assert.equal(repeat(q, 15, { ...good, fps: 22, sourceFps: 60, bitrate: 1e5 }), 0)
+  assert.equal(q.current.height, 720)
 })
 
 test('static sources, missing samples and RTP counter resets', () => {
@@ -115,4 +200,40 @@ test('static sources, missing samples and RTP counter resets', () => {
   })
   assert.equal(sample(first, stats(2000, 0, 33)), undefined)
   assert.equal(sample(first, stats(7000, 100, 40)), undefined)
+
+  const multi = readStats(
+    new Map([
+      [
+        'low',
+        {
+          type: 'outbound-rtp',
+          id: 'q',
+          kind: 'video',
+          active: true,
+          frameWidth: 864,
+          frameHeight: 540,
+          timestamp: 1000,
+          bytesSent: 50000,
+          framesEncoded: 30,
+        },
+      ],
+      [
+        'high',
+        {
+          type: 'outbound-rtp',
+          id: 'f',
+          kind: 'video',
+          active: true,
+          frameWidth: 2304,
+          frameHeight: 1440,
+          timestamp: 1000,
+          bytesSent: 900000,
+          framesEncoded: 60,
+        },
+      ],
+    ]),
+  )
+  assert.equal(multi?.id, 'f')
+  assert.equal(multi?.width, 2304)
+  assert.equal(multi?.height, 1440)
 })

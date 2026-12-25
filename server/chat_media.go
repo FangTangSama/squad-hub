@@ -16,16 +16,23 @@ import (
 )
 
 const (
-	imageLimit = 24 << 20
-	videoLimit = 128 << 20
+	imageLimit       = 24 << 20
+	videoLimit       = 128 << 20
+	posterLimit      = 256 << 10
+	maxVideoDuration = 86400
 )
 
 type chatMedia struct {
-	Name      string `json:"name"`
-	Mime      string `json:"mime"`
-	Size      int64  `json:"size"`
-	object    string
-	committed bool
+	Name        string `json:"name"`
+	Mime        string `json:"mime"`
+	Size        int64  `json:"size"`
+	Expired     bool   `json:"expired,omitempty"`
+	HasPoster   bool   `json:"hasPoster,omitempty"`
+	Duration    int    `json:"duration,omitempty"`
+	object      string
+	poster      string
+	posterBytes int64
+	committed   bool
 }
 
 // Never serve a user-supplied MIME type or treat an upload name as a path.
@@ -50,9 +57,33 @@ func chatType(data []byte) string {
 	return ""
 }
 
+func posterType(data []byte) string {
+	switch kind := http.DetectContentType(data); kind {
+	case "image/jpeg", "image/webp", "image/png":
+		return kind
+	}
+	return ""
+}
+
+func clampDuration(d int) int {
+	if d < 0 {
+		return 0
+	}
+	if d > maxVideoDuration {
+		return maxVideoDuration
+	}
+	return d
+}
+
 func (h *hub) removeChatObject(object string) {
 	if h.available() && filepath.Base(object) == object && strings.HasPrefix(object, "chat-") {
 		_ = os.Remove(filepath.Join(h.Storage, object))
+	}
+}
+
+func (h *hub) removeChatPoster(poster string) {
+	if h.available() && filepath.Base(poster) == poster && strings.HasPrefix(poster, "chatp-") {
+		_ = os.Remove(filepath.Join(h.Storage, poster))
 	}
 }
 
@@ -69,12 +100,13 @@ func (h *hub) uploadChatMedia(w http.ResponseWriter, r *http.Request, user strin
 		http.Error(w, "存储盘未连接", 503)
 		return
 	}
-	if r.ContentLength > videoLimit+65536 {
+	maxBody := int64(videoLimit + posterLimit + 65536)
+	if r.ContentLength > maxBody {
 		http.Error(w, "视频不能超过 128 MiB", 413)
 		return
 	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute))
-	r.Body = http.MaxBytesReader(w, r.Body, videoLimit+65536)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	form, err := r.MultipartReader()
 	bad := func() { http.Error(w, "需要消息和一个媒体附件", 400) }
 	if err != nil {
@@ -107,7 +139,7 @@ func (h *hub) uploadChatMedia(w http.ResponseWriter, r *http.Request, user strin
 		bad()
 		return
 	}
-	a := chatMedia{Name: name, Mime: chatType(head), object: "chat-" + random(24)}
+	a := chatMedia{Name: name, Mime: chatType(head), Duration: clampDuration(in.Duration), object: "chat-" + random(24)}
 	if a.Mime == "" {
 		http.Error(w, "仅支持 PNG、JPEG、WebP、GIF 和 MP4、M4V、MOV、WebM 视频", 415)
 		return
@@ -124,6 +156,7 @@ func (h *hub) uploadChatMedia(w http.ResponseWriter, r *http.Request, user strin
 	defer func() {
 		if !a.committed {
 			h.removeChatObject(a.object)
+			h.removeChatPoster(a.poster)
 		}
 	}()
 	a.Size, err = io.Copy(f, io.LimitReader(io.MultiReader(bytes.NewReader(head), part), limit+1))
@@ -139,9 +172,46 @@ func (h *hub) uploadChatMedia(w http.ResponseWriter, r *http.Request, user strin
 		http.Error(w, "附件写入中断，请重试", 507)
 		return
 	}
-	if _, err = form.NextRawPart(); err != io.EOF {
-		bad()
-		return
+	part, err = form.NextRawPart()
+	if err != io.EOF {
+		if err != nil || part.FormName() != "poster" || !strings.HasPrefix(a.Mime, "video/") {
+			bad()
+			return
+		}
+		posterData, err := io.ReadAll(io.LimitReader(part, posterLimit+1))
+		if err != nil || len(posterData) == 0 {
+			bad()
+			return
+		}
+		if len(posterData) > posterLimit {
+			http.Error(w, "封面图不能超过 256 KiB", 413)
+			return
+		}
+		if posterType(posterData) == "" {
+			http.Error(w, "封面图仅支持 JPEG、WebP 或 PNG", 415)
+			return
+		}
+		a.poster = "chatp-" + random(24)
+		pf, err := os.OpenFile(filepath.Join(h.Storage, a.poster), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			a.poster = ""
+			http.Error(w, "存储盘不可写", 507)
+			return
+		}
+		_, werr := pf.Write(posterData)
+		if werr == nil {
+			werr = pf.Sync()
+		}
+		cerr := pf.Close()
+		if werr != nil || cerr != nil {
+			http.Error(w, "封面图写入中断，请重试", 507)
+			return
+		}
+		a.posterBytes = int64(len(posterData))
+		if _, err = form.NextRawPart(); err != io.EOF {
+			bad()
+			return
+		}
 	}
 	if !h.available() {
 		http.Error(w, "存储盘未连接", 503)
@@ -152,6 +222,7 @@ func (h *hub) uploadChatMedia(w http.ResponseWriter, r *http.Request, user strin
 
 func (h *hub) readChatMedia(w http.ResponseWriter, r *http.Request, user string) {
 	var a chatMedia
+	var expired int
 	h.channels.Lock()
 	c, ok := h.permitted(w, r, user, "text")
 	if !ok {
@@ -160,12 +231,16 @@ func (h *hub) readChatMedia(w http.ResponseWriter, r *http.Request, user string)
 	}
 	id, err := strconv.ParseInt(r.PathValue("message"), 10, 64)
 	if err == nil {
-		err = h.db.QueryRow(`SELECT a.object,a.name,a.mime,a.bytes FROM chat_media a
-   JOIN messages m ON m.id=a.message WHERE m.channel=? AND m.id=?`, c.ID, id).Scan(&a.object, &a.Name, &a.Mime, &a.Size)
+		err = h.db.QueryRow(`SELECT a.object,a.name,a.mime,a.bytes,COALESCE(a.expired,0) FROM chat_media a
+   JOIN messages m ON m.id=a.message WHERE m.channel=? AND m.id=?`, c.ID, id).Scan(&a.object, &a.Name, &a.Mime, &a.Size, &expired)
 	}
 	h.channels.Unlock()
 	if err != nil || filepath.Base(a.object) != a.object || !strings.HasPrefix(a.object, "chat-") {
 		http.NotFound(w, r)
+		return
+	}
+	if expired != 0 {
+		http.Error(w, "文件已过期", http.StatusGone)
 		return
 	}
 	if !h.available() {
@@ -174,6 +249,10 @@ func (h *hub) readChatMedia(w http.ResponseWriter, r *http.Request, user string)
 	}
 	f, err := os.Open(filepath.Join(h.Storage, a.object))
 	if err != nil {
+		if os.IsNotExist(err) && h.available() {
+			http.Error(w, "文件已过期", http.StatusGone)
+			return
+		}
 		http.Error(w, "附件已不可用", 404)
 		return
 	}
@@ -187,4 +266,72 @@ func (h *hub) readChatMedia(w http.ResponseWriter, r *http.Request, user string)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": a.Name}))
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	http.ServeContent(w, r, a.Name, st.ModTime(), f)
+}
+
+func (h *hub) readChatPoster(w http.ResponseWriter, r *http.Request, user string) {
+	var poster string
+	var posterBytes int64
+	var expired int
+	h.channels.Lock()
+	c, ok := h.permitted(w, r, user, "text")
+	if !ok {
+		h.channels.Unlock()
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("message"), 10, 64)
+	if err == nil {
+		err = h.db.QueryRow(`SELECT COALESCE(a.poster,''),COALESCE(a.poster_bytes,0),COALESCE(a.expired,0) FROM chat_media a
+   JOIN messages m ON m.id=a.message WHERE m.channel=? AND m.id=?`, c.ID, id).Scan(&poster, &posterBytes, &expired)
+	}
+	h.channels.Unlock()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if expired != 0 {
+		http.Error(w, "文件已过期", http.StatusGone)
+		return
+	}
+	if poster == "" || filepath.Base(poster) != poster || !strings.HasPrefix(poster, "chatp-") {
+		http.NotFound(w, r)
+		return
+	}
+	if !h.available() {
+		http.Error(w, "存储盘未连接", 503)
+		return
+	}
+	f, err := os.Open(filepath.Join(h.Storage, poster))
+	if err != nil {
+		if os.IsNotExist(err) && h.available() {
+			http.Error(w, "文件已过期", http.StatusGone)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || (posterBytes > 0 && st.Size() != posterBytes) {
+		http.Error(w, "封面图不完整", 500)
+		return
+	}
+	var head [512]byte
+	n, err := f.Read(head[:])
+	if err != nil && err != io.EOF {
+		http.Error(w, "读取封面图失败", 500)
+		return
+	}
+	kind := posterType(head[:n])
+	if kind == "" {
+		http.Error(w, "封面图格式无效", 500)
+		return
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		http.Error(w, "读取封面图失败", 500)
+		return
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	http.ServeContent(w, r, poster, st.ModTime(), f)
 }

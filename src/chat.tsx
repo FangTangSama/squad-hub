@@ -10,13 +10,23 @@ import {
   SendHorizontal,
   SmilePlus,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react'
 import { MemberAvatar } from './member-avatar'
 import { invoke } from '@tauri-apps/api/core'
 import { windows } from './audio'
 import { mentionQuery, messageParts, type Mention } from './chatText'
-import { ChatMedia, Preview, mediaAccept, mediaError, type Attachment } from './chatMedia'
+import {
+  ChatMedia,
+  Preview,
+  captureVideoPoster,
+  isVideoFile,
+  mediaAccept,
+  mediaError,
+  type Attachment,
+} from './chatMedia'
+import { mediaCacheFolder } from './mediaCache'
 import type { Session, Channel } from './session'
 import { message } from './files'
 
@@ -58,6 +68,8 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   const [loading, load] = useState(true)
   const [pending, working] = useState(false)
   const [outgoing, showOutgoing] = useState<{ text: string; after: number }>()
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
   const busy = pending || !!upload
   const [retry, refresh] = useState(0)
   const [bottom, setBottom] = useState(true)
@@ -210,11 +222,19 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   async function submit() {
     if (!canSend) return
     setCaret(-1)
-    const body = { text, reply: reply?.id }
+    let duration: number | undefined
+    let poster: Blob | undefined
+    if (file && isVideoFile(file)) {
+      const captured = await captureVideoPoster(file)
+      poster = captured.poster
+      duration = captured.duration
+    }
+    const body = { text, reply: reply?.id, ...(duration ? { duration } : {}) }
     const form = new FormData()
     if (file) {
       form.append('message', JSON.stringify(body))
       form.append('file', file)
+      if (poster) form.append('poster', poster, 'poster.jpg')
     }
     if (c.direct && !editing && !file && !before) {
       showOutgoing({ text: text.trim(), after: data?.messages.at(-1)?.id ?? 0 })
@@ -239,8 +259,46 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
     if (file) session.refresh()
   }
   const list = data?.messages ?? []
+  const isFileDrag = (dt: DataTransfer) =>
+    dt.types.includes('Files') && !dt.types.includes('application/x-hubspace-member')
   return (
-    <div className="chat">
+    <div
+      className={'chat' + (dragging ? ' dragging' : '')}
+      onDragEnter={(e) => {
+        if (!isFileDrag(e.dataTransfer)) return
+        e.preventDefault()
+        dragDepth.current++
+        setDragging(true)
+      }}
+      onDragOver={(e) => {
+        if (!isFileDrag(e.dataTransfer)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+      }}
+      onDragLeave={(e) => {
+        if (!isFileDrag(e.dataTransfer)) return
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (dragDepth.current === 0) setDragging(false)
+      }}
+      onDrop={(e) => {
+        if (!isFileDrag(e.dataTransfer)) return
+        e.preventDefault()
+        dragDepth.current = 0
+        setDragging(false)
+        const files = e.dataTransfer.files
+        if (!files.length) return
+        if (editing) fail('编辑消息时只能改文字')
+        else if (files.length > 1) fail('每条消息可附一个文件')
+        else attach(files[0])
+      }}
+    >
+      {dragging && (
+        <div className="chatDropOverlay" aria-hidden>
+          <Upload />
+          <b>松开即可添加到聊天附件</b>
+          <span>支持图片和视频</span>
+        </div>
+      )}
       {alertId && (
         <button
           className="mentionNotice"
@@ -353,7 +411,15 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                     {!!m.edited && <small>已编辑</small>}
                   </div>
                   {m.media && (
-                    <ChatMedia api={api} path={path + '/' + m.id} media={m.media} resize={followLatest} allowSave={!!c.direct} />
+                    <ChatMedia
+                      api={api}
+                      path={path + '/' + m.id}
+                      media={m.media}
+                      resize={followLatest}
+                      allowSave={!!c.direct}
+                      cacheFolder={mediaCacheFolder(c)}
+                      messageId={m.id}
+                    />
                   )}
                   {m.reactions.length > 0 && (
                     <div className="reactionRow">
@@ -601,7 +667,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
         </div>
       </div>
       <small className={'composeHelp' + (count > 2000 ? ' dangerText' : '')}>
-        {count > 1800 ? count + ' / 2000' : 'Ctrl + V 粘贴截图 · Enter 发送 · Shift + Enter 换行'}
+        {count > 1800 ? count + ' / 2000' : '拖拽或 Ctrl + V 粘贴图片视频 · Enter 发送 · Shift + Enter 换行'}
       </small>
     </div>
   )

@@ -128,6 +128,7 @@ func (h *hub) finish(w http.ResponseWriter, f *os.File, v item) bool {
 		http.Error(w, "更新索引失败", 500)
 		return false
 	}
+	h.enforceMediaCache(0, v.ID)
 	return true
 }
 func (h *hub) transfer(w http.ResponseWriter, r *http.Request, user string) {

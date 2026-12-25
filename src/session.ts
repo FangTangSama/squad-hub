@@ -5,7 +5,16 @@ import { windows } from './audio'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { defaultGames, parseGames } from './games'
-import { speakingNames, SpeakerQueue } from './speakers'
+import {
+  speakingNames,
+  SpeakerQueue,
+  overlayColorsForTheme,
+  clampOverlayOpacity,
+  type OverlayCorner,
+  type OverlaySelfStatus,
+  type OverlayStyle,
+} from './speakers'
+import { storedTheme } from './themes'
 import { API, type Profile, message, RequestError } from './files'
 import { Hotkeys } from './keys'
 import { desktop, Voice } from './room'
@@ -59,6 +68,15 @@ export class Session {
   updateAvailable = false
   keys: Hotkeys
   overlay = windows && preference('squadhub.overlay') === 'true'
+  overlayCorner: OverlayCorner = (() => {
+    const v = preference('squadhub.overlay.corner')
+    return v === 'top-right' || v === 'bottom-left' || v === 'bottom-right' ? v : 'top-left'
+  })()
+  overlayOpacity: number = (() => {
+    const n = Number(preference('squadhub.overlay.opacity'))
+    return Number.isFinite(n) && n >= 50 && n <= 100 ? Math.round(n) : 92
+  })()
+  overlaySelfStatus = preference('squadhub.overlay.selfStatus') === 'true'
   manualMode = windows && preference('squadhub.gameMode') === 'true'
   autoGames = windows && preference('squadhub.autoGames') === 'true'
   games = preference('squadhub.games') ?? defaultGames.join(', ')
@@ -240,6 +258,7 @@ export class Session {
   private transfer = ''
   private presence = ''
   private readonly levels = new Map<string, number>()
+  private onTheme = () => this.syncOverlay()
   constructor(
     public api: API,
     public profile: Profile,
@@ -247,7 +266,11 @@ export class Session {
     private notice: (s: string) => void,
   ) {
     this.checkVersion(profile.serverVersion)
-    this.speakers = new SpeakerQueue((names) => invoke('speaker_overlay', { names }), notice)
+    this.speakers = new SpeakerQueue(
+      (names, style) => invoke('speaker_overlay', style ? { names, style } : { names }),
+      notice,
+    )
+    window.addEventListener('squadhub-theme', this.onTheme)
     this.voice = new Voice(
       () => {
         this.checkVoice()
@@ -255,6 +278,7 @@ export class Session {
       },
       notice,
       this.levels,
+      this.api,
     )
     this.keys = new Hotkeys(
       () => (this.voiceId && !this.switching ? this.voice : undefined),
@@ -301,12 +325,51 @@ export class Session {
     this.syncOverlay()
     this.refresh()
   }
+  setOverlayCorner(corner: OverlayCorner) {
+    this.overlayCorner = corner
+    preference('squadhub.overlay.corner', corner)
+    this.syncOverlay()
+    this.refresh()
+  }
+  setOverlayOpacity(percent: number) {
+    this.overlayOpacity = Math.max(50, Math.min(100, Math.round(percent)))
+    preference('squadhub.overlay.opacity', String(this.overlayOpacity))
+    this.syncOverlay()
+    this.refresh()
+  }
+  setOverlaySelfStatus(enabled: boolean) {
+    this.overlaySelfStatus = enabled
+    preference('squadhub.overlay.selfStatus', String(enabled))
+    this.syncOverlay()
+    this.refresh()
+  }
   syncOverlay() {
     if (!windows) return
     const room = this.voice.room
-    const visible = (this.overlay || this.detected) && this.voiceId && !this.closed && !this.switching &&
+    const visible =
+      (this.overlay || this.detected) &&
+      this.voiceId &&
+      !this.closed &&
+      !this.switching &&
       room.state === ConnectionState.Connected
-    this.speakers.update(visible ? speakingNames(this.profile.members, room.remoteParticipants) : null)
+    if (!visible) {
+      this.speakers.update(null)
+      return
+    }
+    const selfStatus: OverlaySelfStatus = this.overlaySelfStatus
+      ? this.voice.deaf
+        ? 'deaf'
+        : room.localParticipant.isMicrophoneEnabled
+          ? 'mic'
+          : 'muted'
+      : null
+    const style: OverlayStyle = {
+      corner: this.overlayCorner,
+      opacity: clampOverlayOpacity(this.overlayOpacity),
+      ...overlayColorsForTheme(storedTheme()),
+      selfStatus,
+    }
+    this.speakers.update(speakingNames(this.profile.members, room.remoteParticipants), style)
   }
   get online() {
     return this.bus.state === ConnectionState.Connected
@@ -643,6 +706,7 @@ export class Session {
           },
           this.notice,
           this.levels,
+          this.api,
         )
       }
       if (!grant) return true
@@ -681,6 +745,7 @@ export class Session {
   async dispose() {
     if (this.closed) return
     this.closed = true
+    window.removeEventListener('squadhub-theme', this.onTheme)
     this.publishGame()
     clearTimeout(this.gameTimer)
     clearTimeout(this.videoProtectionTimer)

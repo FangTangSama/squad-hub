@@ -19,5 +19,15 @@ func (h *hub) storageStatus(w http.ResponseWriter, r *http.Request, user string)
 		http.Error(w, "无法读取存储盘容量", 503)
 		return
 	}
-	respond(w, map[string]uint64{"total": total, "free": free})
+	used, limit, err := h.mediaCacheUsage()
+	if err != nil {
+		http.Error(w, "无法读取媒体缓存用量", 503)
+		return
+	}
+	respond(w, map[string]uint64{
+		"total":           total,
+		"free":            free,
+		"mediaCacheUsed":  used,
+		"mediaCacheLimit": limit,
+	})
 }

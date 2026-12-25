@@ -11,10 +11,17 @@ export const labels = {
   listen: '开耳机',
   deaf: '关耳机',
   talk: '按住说话',
+  pad1: '音效热键 1',
+  pad2: '音效热键 2',
+  pad3: '音效热键 3',
+  pad4: '音效热键 4',
 }
 export type Action = keyof typeof labels
+export type PadSlot = 'pad1' | 'pad2' | 'pad3' | 'pad4'
+export const padSlots: PadSlot[] = ['pad1', 'pad2', 'pad3', 'pad4']
 export const actions = Object.keys(labels) as Action[]
-type Bindings = Record<Action, string>
+export type Bindings = Record<Action, string>
+export type PadTargets = Record<PadSlot, string>
 export const defaults: Bindings = {
   mic: 'CommandOrControl+Shift+M',
   micOn: '',
@@ -23,6 +30,16 @@ export const defaults: Bindings = {
   listen: '',
   deaf: '',
   talk: 'F8',
+  pad1: '',
+  pad2: '',
+  pad3: '',
+  pad4: '',
+}
+export const defaultPadTargets: PadTargets = {
+  pad1: '',
+  pad2: '',
+  pad3: '',
+  pad4: '',
 }
 const pref = 'squadhub.keys.v1'
 const darwin = navigator.userAgent.includes('Mac')
@@ -45,7 +62,8 @@ function chord(e: KeyboardEvent) {
 }
 
 export class Hotkeys {
-  bindings = { ...defaults }
+  bindings: Bindings = { ...defaults }
+  padTargets: PadTargets = { ...defaultPadTargets }
   ptt = false
   capture?: (key: string) => void
   private registered = new Set<string>()
@@ -70,9 +88,30 @@ export class Hotkeys {
         this.bindings = copy
         this.ptt = !!saved.ptt && !!copy.talk
       }
+      if (saved.padTargets && typeof saved.padTargets === 'object') {
+        for (const slot of padSlots) {
+          const val = saved.padTargets[slot]
+          if (typeof val === 'string') this.padTargets[slot] = val
+        }
+      }
     } catch {
       /* Invalid preferences fall back to defaults. */
     }
+  }
+  private persist() {
+    if (
+      preference(
+        pref,
+        JSON.stringify({ bindings: this.bindings, ptt: this.ptt, padTargets: this.padTargets }),
+      ) === null
+    ) {
+      this.warn('快捷键已生效，本机无法保存偏好')
+    }
+  }
+  setPadTarget(slot: PadSlot, target: string) {
+    this.padTargets = { ...this.padTargets, [slot]: target }
+    this.persist()
+    this.refresh()
   }
   private active(bindings: Bindings, ptt: boolean) {
     return actions
@@ -145,8 +184,7 @@ export class Hotkeys {
       this.ptt = ptt
       if (v) v.ptt = ptt
       this.bindings = next
-      if (preference(pref, JSON.stringify({ bindings: next, ptt })) === null)
-        this.warn('快捷键已生效，本机无法保存偏好')
+      this.persist()
       this.refresh()
     } finally {
       this.pending = false
@@ -197,6 +235,16 @@ export class Hotkeys {
       if (key === b.micOff) v.mic(false)
     }
     if (key === b.sound || (key === b.listen && v.deaf) || (key === b.deaf && !v.deaf)) v.deafen()
+    if (!v.listenOnly) {
+      for (const slot of padSlots) {
+        if (b[slot] && key === b[slot]) {
+          const target = this.padTargets[slot]
+          if (target) {
+            void v.board.triggerRef(target).catch((e) => this.warn(e instanceof Error ? e.message : String(e)))
+          }
+        }
+      }
+    }
   }
   async dispose() {
     this.disposed = true

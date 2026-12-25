@@ -3,8 +3,11 @@ import {
   Room,
   RoomEvent,
   Track,
+  VideoPreset,
+  VideoQuality,
   type RemoteParticipant,
   type RemoteTrackPublication,
+  type VideoCodec,
 } from 'livekit-client'
 import { isTauri } from '@tauri-apps/api/core'
 import { Soundboard } from './board'
@@ -12,21 +15,43 @@ import { gameTrack } from './audio'
 import { chimes } from './cues'
 import { preference } from './device'
 import { Screen } from './screen'
-import type { Priority } from './quality'
+import { dimensions, screenAspect, type Priority } from './quality'
+import type { API } from './files'
 
-export const presets = [
-  { width: 2560, height: 1440, fps: 60, mbps: 25 },
-  { width: 1920, height: 1080, fps: 60, mbps: 15 },
-  { width: 1280, height: 720, fps: 30, mbps: 4 },
-]
-export const desktop = isTauri()
+export function streamPresets() {
+  if (screenAspect() === 16 / 10) {
+    return [
+      { width: 2560, height: 1600, fps: 60, mbps: 25 },
+      { width: 2560, height: 1600, fps: 30, mbps: 12 },
+      { width: 1920, height: 1200, fps: 60, mbps: 15 },
+      { width: 1280, height: 800, fps: 30, mbps: 4 },
+    ]
+  }
+  return [
+    { width: 2560, height: 1440, fps: 60, mbps: 25 },
+    { width: 2560, height: 1440, fps: 30, mbps: 12 },
+    { width: 1920, height: 1080, fps: 60, mbps: 15 },
+    { width: 1280, height: 720, fps: 30, mbps: 4 },
+  ]
+}
+export const presets = streamPresets()
+export type StreamCodec = 'h264' | 'av1' | 'vp9'
+export function storedCodec(): StreamCodec {
+  const v = preference('squadhub.codec')
+  return v === 'av1' || v === 'vp9' ? v : 'h264'
+}
+export function saveCodec(codec: StreamCodec) {
+  preference('squadhub.codec', codec)
+}
 const { Microphone, ScreenShare, ScreenShareAudio, Camera } = Track.Source
 export function streamOf(p: { getTrackPublication(source: Track.Source): unknown }) {
   return !!(p.getTrackPublication(ScreenShare) || p.getTrackPublication(Camera))
 }
+export const desktop = isTauri()
 export class Voice {
   room = new Room({ adaptiveStream: false, dynacast: false, stopLocalTrackOnUnpublish: true })
   watching = ''
+  watchQuality: 'auto' | 'low' = 'auto'
   videoPaused = false
   deaf = false
   ptt = false
@@ -35,9 +60,14 @@ export class Voice {
   private micQueue = Promise.resolve()
   private capturing = false
   private screen?: Screen
+  shareAudioPid = 0
+  audioSwitching = false
   priority: Priority = preference('squadhub.priority') === 'detail' ? 'detail' : 'motion'
   get quality() {
     return this.screen?.quality
+  }
+  get telemetry() {
+    return this.screen?.telemetry
   }
   setPriority(priority: Priority) {
     this.priority = priority
@@ -53,9 +83,10 @@ export class Voice {
     public refresh: () => void,
     public warn: (text: string) => void,
     private levels: Map<string, number>,
+    api?: API,
   ) {
     const r = this.room
-    this.board = new Soundboard(r, warn)
+    this.board = new Soundboard(r, warn, api)
     r.on(RoomEvent.ParticipantConnected, () => {
       if (this.joined && !this.closed) chimes.play('enter')
       refresh()
@@ -151,7 +182,18 @@ export class Voice {
     )
   }
   private sync(pub: RemoteTrackPublication, p: RemoteParticipant) {
-    pub.setSubscribed(this.needsTrack(pub, p))
+    const need = this.needsTrack(pub, p)
+    pub.setSubscribed(need)
+    if (need && pub.source === ScreenShare) {
+      pub.setVideoQuality(this.watchQuality === 'low' ? VideoQuality.LOW : VideoQuality.HIGH)
+    }
+  }
+  setWatchQuality(mode: 'auto' | 'low') {
+    if (this.watchQuality === mode) return
+    this.watchQuality = mode
+    const pub = this.room.remoteParticipants.get(this.watching)?.getTrackPublication(ScreenShare)
+    if (pub) pub.setVideoQuality(mode === 'low' ? VideoQuality.LOW : VideoQuality.HIGH)
+    this.refresh()
   }
   pauseVideo(paused: boolean) {
     if (this.videoPaused === paused || this.closed) return
@@ -271,12 +313,29 @@ export class Voice {
       source?.getTrackPublication(Camera)?.videoTrack
     )
   }
-  async share(index: number, withSound: boolean, mbps: number, pid = 0) {
+  async share(
+    index: number,
+    withSound: boolean,
+    mbps: number,
+    pid = 0,
+    lowLayerFallback = false,
+    codec: StreamCodec = storedCodec(),
+  ) {
     if (this.capturing || this.sharing || this.closed || this.listenOnly) return
     if (!navigator.mediaDevices?.getDisplayMedia)
       throw Error('当前 WebView 不提供屏幕采集，请使用桌面 Chrome 或 Edge 打开小队地址')
     this.capturing = true
-    const { height, fps } = presets[index]
+    const list = streamPresets()
+    const chosen = list[index] ?? list[0]
+    const { width, height, fps } = chosen
+    const aspect = screenAspect()
+    const physicalH =
+      typeof window !== 'undefined' && window.screen?.height
+        ? Math.round(window.screen.height * (window.devicePixelRatio || 1))
+        : 0
+    // Allow small DPI rounding tolerance (e.g. 1067 * 1.5 = 1601 vs 1600) so native
+    // monitor tiers always bypass Chromium's single-threaded CPU libyuv downscaler.
+    const nativeCapture = physicalH > 0 && height + 32 >= physicalH
     let stream: MediaStream | undefined
     try {
       const supported = navigator.mediaDevices.getSupportedConstraints?.() as
@@ -285,7 +344,12 @@ export class Voice {
       const options = {
         video: {
           displaySurface: 'window',
-          height: { ideal: height, max: height },
+          ...(nativeCapture
+            ? {}
+            : {
+                width: { ideal: width, max: width },
+                height: { ideal: height, max: height },
+              }),
           frameRate: { ideal: fps, max: fps },
         },
         audio:
@@ -316,15 +380,19 @@ export class Voice {
       const blocked = !pid && surface !== 'browser' && !(restrict && settings?.restrictOwnAudio === true)
       const allowSound = withSound && sound && !blocked
       if (!allowSound) sound?.stop()
-      const screen = new Screen(video, presets[index], this.priority, () => void this.stopShare())
+      const screen = new Screen(video, chosen, this.priority, () => void this.stopShare())
       this.screen = screen
+      const lowHeight = screen.targetSize.height >= 1080 ? 540 : 360
+      const lowSize = dimensions(aspect, 1, lowHeight, aspect)
+      const lowLayer = new VideoPreset(lowSize.width, lowSize.height, 1_500_000, 30)
       await this.room.localParticipant.publishTrack(screen.track, {
         source: ScreenShare,
-        videoCodec: 'h264',
-        simulcast: false,
+        videoCodec: codec as VideoCodec,
+        simulcast: lowLayerFallback,
         backupCodec: false,
         degradationPreference: 'maintain-resolution',
-        screenShareEncoding: { maxBitrate: mbps * 1e6, maxFramerate: screen.quality.current.fps },
+        screenShareEncoding: { maxBitrate: mbps * 1e6, maxFramerate: fps },
+        ...(lowLayerFallback ? { screenShareSimulcastLayers: [lowLayer] } : {}),
       })
       screen.start(
         () => this.room.localParticipant.getTrackPublication(ScreenShare)?.videoTrack?.sender,
@@ -337,8 +405,12 @@ export class Voice {
           dtx: false,
           forceStereo: true,
         })
+        this.shareAudioPid = pid
       } else if (withSound) {
+        this.shareAudioPid = 0
         this.warn(blocked ? '当前浏览器无法排除语音，这次没有共享声音；改为共享浏览器标签页，或使用 Windows 桌面版，可以带声音' : '这次只共享了画面，请在选择器中勾选分享音频。')
+      } else {
+        this.shareAudioPid = 0
       }
       if (!stream.active || this.closed || stream.getVideoTracks()[0].readyState === 'ended')
         await this.stopShare()
@@ -351,11 +423,56 @@ export class Voice {
       this.capturing = false
     }
   }
+  async switchShareAudio(nextPid: number) {
+    if (this.closed || this.audioSwitching || !this.sharing || this.camera) return
+    if (nextPid === this.shareAudioPid) return
+    this.audioSwitching = true
+    this.refresh()
+    const p = this.room.localParticipant
+    try {
+      this.nativeStop?.()
+      this.nativeStop = undefined
+      const old = p.getTrackPublication(ScreenShareAudio)?.track
+      if (old) {
+        old.stop()
+        await p.unpublishTrack(old)
+      }
+      if (!nextPid) {
+        this.shareAudioPid = 0
+        return
+      }
+      const native = await gameTrack(Math.max(0, nextPid), () => {
+        this.warn('应用音频采集中断，已关闭直播声音')
+        void this.switchShareAudio(0)
+      })
+      if (this.closed || !this.sharing || this.camera) {
+        native.stop()
+        return
+      }
+      this.nativeStop = native.stop
+      await p.publishTrack(native.track, {
+        source: ScreenShareAudio,
+        audioPreset: AudioPresets.musicHighQualityStereo,
+        dtx: false,
+        forceStereo: true,
+      })
+      this.shareAudioPid = nextPid
+    } catch (e) {
+      this.nativeStop?.()
+      this.nativeStop = undefined
+      this.shareAudioPid = 0
+      this.warn(e instanceof Error ? e.message : '切换直播声音失败')
+    } finally {
+      this.audioSwitching = false
+      this.refresh()
+    }
+  }
   async stopShare() {
     this.screen?.close()
     this.screen = undefined
     this.nativeStop?.()
     this.nativeStop = undefined
+    this.shareAudioPid = 0
     const p = this.room.localParticipant
     await Promise.allSettled(
       [ScreenShareAudio, ScreenShare, Camera].map(async (source) => {
@@ -378,6 +495,7 @@ export class Voice {
     this.screen = undefined
     this.nativeStop?.()
     this.nativeStop = undefined
+    this.shareAudioPid = 0
     this.closed = true
     this.room.localParticipant.getTrackPublication(Microphone)?.track?.stop()
     this.playback.forEach((_, id) => this.detach(id))
