@@ -1,0 +1,29 @@
+#!/bin/bash
+set -eu
+umask 077
+cd "$(dirname "$0")"
+state="$HOME/Library/Application Support/SquadHub"
+mkdir -p "$state"
+if [ ! -f "$state/hub.json" ]; then
+    printf 'Mac mini 的 Tailscale IPv4 地址，形如 100.x.y.z  '
+    read -r ip
+    printf '小队成员昵称，用英文逗号分隔，例如 North,West,East  '
+    read -r names
+    printf '已挂载的存储目录，可将文件夹拖到终端后去掉转义符，直接回车使用内置磁盘  '
+    read -r storage
+    if [ -z "$storage" ]; then
+        storage="$state"
+    fi
+    if [ ! -d "$storage" ] || [ ! -w "$storage" ]; then
+        echo '该目录未挂载或不可写，已停止。'
+        exit 1
+    fi
+    if [ -z "$names" ] || [ -z "$ip" ] || [ "$ip" = 127.0.0.1 ]; then
+        echo '请填写有效的小队昵称和 Tailscale 地址。'
+        exit 1
+    fi
+    ./squadhub -data "$state" -ip "$ip" -init "$names" -storage "$storage/SquadHubFiles"
+fi
+echo '请在本机保管配置文件。只给每人单独发送 Members 中他自己的密钥，切勿分享整个文件。'
+echo "$state/hub.json"
+echo '下一步请启动 Start.command 或 InstallLogin.command，再按说明配置 Tailscale Serve。'
