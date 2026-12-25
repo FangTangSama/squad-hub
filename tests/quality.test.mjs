@@ -9,6 +9,17 @@ const good = { reason: 'none', fps: 60, available: 25e6, bitrate: 3e6 }
 const bad = { ...good, reason: 'bandwidth', available: 180000 }
 const repeat = (q, n, s) => Array.from({ length: n }, () => q.observe(s)).filter(Boolean).length
 
+test('16:10 native ceilings and recovery on a demand-limited GCC estimate', () => {
+  for (const height of [800, 1200, 1600]) {
+    assert.equal(ladder({ height, fps: 60 }, 'motion')[0].height, height)
+  }
+  const q = new Quality(ladder({height: 720, fps: 30}, 'motion'))
+  repeat(q, 8, { ...bad, bitrate: 175000 })
+  assert.equal(q.current.height, 360)
+  assert.equal(repeat(q, 15, { ...good, available: 775000, bitrate: 320000 }), 1)
+  assert.equal(q.current.height, 540)
+})
+
 test('preset ceilings, priorities, nonstandard and tiny sources', () => {
   assert.deepEqual(labels(motion), ['1440p60', '1080p60', '720p60', '720p30', '540p30', '360p30'])
   assert.deepEqual(labels(ladder(top, 'detail')), [

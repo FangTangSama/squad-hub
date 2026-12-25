@@ -226,6 +226,9 @@ test(
     const rows = []
     // On the constrained path a lost keyframe can leave the receiver showing its last
     // decoded frame. Keep the link constrained until it really decodes 360p.
+    // Native encoders round fractional downscales and align chroma to even
+    // dimensions. The source here is deliberately odd (1299 by 891).
+    const near = (height, target) => Math.abs(height - target) <= 2
     let restored
     for (let i = 0; i < 160; i++) {
       limited = i >= 5 && restored == null
@@ -233,9 +236,9 @@ test(
       const row = await page.evaluate(() => window.measure())
       console.log(i, JSON.stringify(row))
       rows.push(row)
-      if (limited && i >= 24 && row.warning && row.recv === 360) restored = i + 1
+      if (limited && i >= 24 && row.warning && near(row.recv, 360)) restored = i + 1
       if (i === 49) assert.ok(restored, 'no 360p frame received over the constrained link')
-      if (restored && i >= restored + 30 && row.tier === 720 && row.recv === 720) break
+      if (restored && i >= restored + 30 && row.tier === 720 && near(row.recv, 720)) break
     }
     if (voice) {
       const extra = []
@@ -277,12 +280,13 @@ test(
     assert.ok(rows.every((r) => !r.failed))
     const weak = rows.slice(5, restored)
     assert.ok(weak.some((r) => r.rtt >= 150 && r.avail < 300))
-    assert.ok(weak.some((r) => r.send === 540))
-    assert.ok(weak.some((r) => r.warning && r.why === 'bandwidth' && r.send === 360 && r.recv === 360))
-    assert.ok(rows.every((r) => !r.send || [720, 540, 360].includes(r.send)))
+    const valid = height => [720, 540, 360].some(target => near(height, target))
+    assert.ok(weak.some((r) => near(r.send, 540)))
+    assert.ok(weak.some((r) => r.warning && r.why === 'bandwidth' && near(r.send, 360) && near(r.recv, 360)))
+    assert.ok(rows.every((r) => !r.send || valid(r.send)))
     for (const [width, height] of sizes) {
-      assert.ok([720, 540, 360].includes(height))
-      assert.equal(width, Math.round((1299 * height) / 891 / 2) * 2)
+      assert.ok(valid(height))
+      assert.ok(Math.abs(width - (1299 * height) / 891) <= 4)
     }
     const changes = rows.flatMap((r, i) => (rows[i - 1]?.tier === r.tier ? [] : [i]))
     assert.deepEqual(
@@ -290,6 +294,6 @@ test(
       [720, 540, 360, 540, 720],
     )
     assert.ok(changes[2] - changes[1] >= 2 && changes[3] - restored >= 14 && changes[4] - changes[3] >= 14)
-    assert.equal(rows.at(-1).recv, 720)
+    assert.ok(near(rows.at(-1).recv, 720))
   },
 )

@@ -44,8 +44,9 @@ export function dimensions(width: number, height: number, target: number, prefer
 }
 
 export function ladder(preset: Tier, priority: Priority, sourceHeight = preset.height): Tier[] {
-  // Cap the starting tier at the source. A tiny window still gets a 360p output.
-  const heights = [1440, 1080, 720, 540, 360].filter(
+  // A 16:10 screen should be able to recover to its native preset, too.
+  const tops = [1600, 1200, 800].includes(preset.height) ? [1600, 1200, 800] : [1440, 1080, 720]
+  const heights = [...tops, 540, 360].filter(
     (h) => h <= Math.max(360, Math.min(sourceHeight, preset.height)),
   )
   const fast =
@@ -171,7 +172,10 @@ export class Quality {
     // and the encoder is keeping up with whatever frame rate the source delivers.
     const fpsHealthy =
       s.sourceFps == null || s.sourceFps < 12 || s.fps >= Math.min(fps, s.sourceFps) * 0.8
-    const budget = Math.max(1.15 * this.rate, 1.3 * budgetFor(next))
+    // GCC may stop probing when the current layer cannot fill the link. Allow
+    // a one-step probe after sustained headroom over this tier's actual load.
+    const probe = Math.max(1.4 * this.rate, 1.25 * budgetFor(this.current))
+    const budget = Math.max(1.15 * this.rate, Math.min(1.3 * budgetFor(next), probe))
     this.high =
       this.reason === 'none' && fpsHealthy && s.available != null && s.available >= budget
         ? this.high + 1
