@@ -56,10 +56,14 @@ func TestPrivateFiles(t *testing.T) {
 		return w.Header().Get("Location")
 	}
 	create("../x", "x", 1, 400)
+	create("big.mp4", "", 70<<30, 413)
+	h.mediaCacheLimit = 70 << 30
 	huge := create("big.mp4", "", 70<<30, 201)
 	if call(200, "a", "HEAD", huge, "").Header().Get("Upload-Length") != "75161927680" {
 		t.Fatal("64-bit size truncated")
 	}
+	h.mediaCacheLimit = defaultMediaCacheLimit
+	call(413, "a", "HEAD", huge, "")
 	content := "0123456789"
 	path := create("片段.mp4", content, 10, 201)
 	patch := func(code int, user, data, offset string) {

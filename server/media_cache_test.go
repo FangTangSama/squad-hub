@@ -216,6 +216,47 @@ func TestChatVideoPoster(t *testing.T) {
 	x.call(http.StatusGone, "West", "GET", fmt.Sprintf("%s/%d/media", path, mid3), "")
 }
 
+func TestOversizedUploadPreservesExistingMedia(t *testing.T) {
+	x := setupChannels(t)
+	x.mediaCacheLimit = 1024
+	old := bytes.Repeat([]byte("a"), 1024)
+	id := x.uploadOfflineFile("North", "West", "old.bin", old)
+	enc := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	request := func(method, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+x.Members["North"])
+		req.Header.Set("Tus-Resumable", "1.0.0")
+		req.Header.Set("Upload-Length", "1200")
+		req.Header.Set("Upload-Metadata", "filename "+enc("large.bin")+",recipient "+enc("West")+",sha256 "+enc(strings.Repeat("0", 64)))
+		w := httptest.NewRecorder()
+		x.handler.ServeHTTP(w, req)
+		return w
+	}
+	if w := request("POST", "/api/files"); w.Code != 413 {
+		t.Fatalf("oversize upload: %d", w.Code)
+	}
+	var count int
+	if err := x.db.QueryRow("SELECT COUNT(*) FROM files").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("unexpected file registration: %d, %v", count, err)
+	}
+	x.mediaCacheLimit = 1200
+	w := request("POST", "/api/files")
+	if w.Code != 201 {
+		t.Fatalf("exact quota: %d", w.Code)
+	}
+	x.mediaCacheLimit = 1024
+	for _, method := range []string{"HEAD", "PATCH"} {
+		if r := request(method, w.Header().Get("Location")); r.Code != 413 {
+			t.Fatalf("resume %s: %d", method, r.Code)
+		}
+	}
+	video := append(append([]byte{}, testMP4Bytes...), make([]byte, 1000-len(testMP4Bytes))...)
+	x.postMediaFull(413, "North", "channels/general/messages", "{}", "clip.mp4", video, "poster", testJPGBytes, "")
+	if got, err := os.ReadFile(filepath.Join(x.Storage, id)); err != nil || !bytes.Equal(old, got) {
+		t.Fatalf("existing file lost: %v", err)
+	}
+}
+
 func TestUnifiedMediaCacheEviction(t *testing.T) {
 	x := setupChannels(t)
 
@@ -268,7 +309,7 @@ func TestUnifiedMediaCacheEviction(t *testing.T) {
 
 	// Set a tight cache limit that fits only the newest upload (~300 bytes), forcing
 	// eviction of items 1 (public video+poster), 2 (offline file), and 3 (DM image).
-	newestVideo := append([]byte{}, testMP4Bytes...) // 220 bytes
+	newestVideo := append([]byte{}, testMP4Bytes...)  // 220 bytes
 	newestPoster := append([]byte{}, testJPGBytes...) // 76 bytes -> total 296 bytes
 	x.mediaCacheLimit = int64(len(newestVideo) + len(newestPoster) + 10)
 

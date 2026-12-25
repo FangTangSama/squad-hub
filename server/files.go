@@ -87,6 +87,10 @@ func (h *hub) create(w http.ResponseWriter, r *http.Request, user string) {
 		http.Error(w, "文件名、收件人或校验值无效", 400)
 		return
 	}
+	if size > h.effectiveMediaCacheLimit() {
+		http.Error(w, "文件超过离线存储上限，请等对方上线后直传", http.StatusRequestEntityTooLarge)
+		return
+	}
 	id := mac(h.Secret, fmt.Sprintf("file\x00%s\x00%s\x00%s\x00%d\x00%s", user, to, name, size, digest))
 	l := &h.locks[id[0]%64]
 	l.Lock()
@@ -148,6 +152,11 @@ func (h *hub) transfer(w http.ResponseWriter, r *http.Request, user string) {
 	v, e := h.get(id)
 	if e != nil || v.Sender != user {
 		http.NotFound(w, r)
+		return
+	}
+	// An unfinished upload can predate a quota reduction or this check.
+	if !v.Ready && v.Size > h.effectiveMediaCacheLimit() {
+		http.Error(w, "文件超过离线存储上限，请等对方上线后直传", http.StatusRequestEntityTooLarge)
 		return
 	}
 	f, e := os.OpenFile(filepath.Join(h.Storage, v.ID), os.O_RDWR, 0600)

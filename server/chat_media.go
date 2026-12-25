@@ -217,6 +217,10 @@ func (h *hub) uploadChatMedia(w http.ResponseWriter, r *http.Request, user strin
 		http.Error(w, "存储盘未连接", 503)
 		return
 	}
+	if a.Size+a.posterBytes > h.effectiveMediaCacheLimit() {
+		http.Error(w, "附件和封面合计超过媒体缓存上限", http.StatusRequestEntityTooLarge)
+		return
+	}
 	h.saveChat(w, r, user, in, &a)
 }
 
