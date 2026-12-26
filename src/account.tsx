@@ -4,7 +4,7 @@ import { desktop } from './room'
 import { Session } from './session'
 export type { Session } from './session'
 import { API, message, pause, RequestError } from './files'
-import { saveLogin, getLogin, forgetLogin, preference, defaultServer, type Login } from './device'
+import { saveLogin, getLogin, forgetLogin, type Login } from './device'
 import { chimes } from './cues'
 import { Avatar, Mark, World } from './art'
 import { ClientUpdate, UpdateContext, useWindowsUpdate } from './updates'
@@ -29,11 +29,8 @@ function SignIn({
   enter: (url: string, key: string, remember: boolean) => Promise<void>
   forget: () => Promise<void>
 }) {
-  const [server, setServer] = useState(
-    desktop || location.port === '5173'
-      ? preference('server') || defaultServer
-      : location.origin,
-  )
+  const initialServer = desktop || location.port === '5173' ? '' : location.origin
+  const [server, setServer] = useState(initialServer)
   const [secret, setSecret] = useState(''),
     [reveal, setReveal] = useState(false)
   const [remember, setRemember] = useState(true)
@@ -85,11 +82,7 @@ function SignIn({
             <div className="authTitle">
               <h1>{quick ? '欢迎回来，' + saved.user : '加入语音频道'}</h1>
               <p>
-                {quick
-                  ? new URL(saved.server).host
-                  : defaultServer && server === defaultServer
-                    ? '已内置小队服务器，输入个人密钥即可加入'
-                    : '输入小队地址和你的个人密钥'}
+                {quick ? new URL(saved.server).host : '输入小队地址和你的个人密钥'}
               </p>
             </div>
             {!quick && (
@@ -102,7 +95,8 @@ function SignIn({
                       required
                       type="url"
                       disabled={busy}
-                      placeholder="https://squad.example.ts.net"
+                      placeholder="粘贴小队服务器地址"
+                      autoComplete="off"
                       value={server}
                       onChange={(e) => setServer(e.target.value)}
                       autoCapitalize="none"
@@ -180,7 +174,7 @@ function SignIn({
                   type="button"
                   onClick={() => {
                     setSecret('')
-                    if (!server && defaultServer) setServer(defaultServer)
+                    setServer(initialServer)
                     void forget()
                   }}
                   disabled={busy}
@@ -215,7 +209,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
 
   async function clear() {
     await forgetLogin()
-    updates.select(defaultServer)
+    updates.select('')
     setSaved(undefined)
   }
   async function enter(url: string, key: string, remember: boolean, restoring = false) {
@@ -236,7 +230,6 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
         try {
           await saveLogin(login)
           setSaved(login)
-          preference('server', api.base)
         } catch {
           remembered = false
           notice('已加入，本机无法保存登录信息。下次需要重新输入。')

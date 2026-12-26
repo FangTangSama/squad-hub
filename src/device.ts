@@ -3,24 +3,6 @@ import { windows } from './audio'
 
 export type Login = { server: string; user: string; key: string }
 
-function normalizeServer(raw?: string | null) {
-  const value = raw?.trim()
-  if (!value) return ''
-  try {
-    const u = new URL(value)
-    if (
-      u.protocol !== 'https:' &&
-      !(u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname))
-    )
-      return ''
-    return u.origin
-  } catch {
-    return ''
-  }
-}
-
-export const defaultServer = normalizeServer(import.meta.env?.VITE_DEFAULT_SERVER)
-
 type Sealed =
   | { type: 'windows'; bytes: number[] }
   | { type: 'web'; aes: CryptoKey; iv: Uint8Array<ArrayBuffer>; bytes: ArrayBuffer }
