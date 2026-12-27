@@ -1569,3 +1569,15 @@ header h2 b {
   color: var(--text);
   font-size: var(--fs-xs);
 }
+
+.historySearch { padding: 4px 14px; color: var(--text-2); font-size: var(--fs-s); }
+.historySearch form,.historySearch button { display:flex; align-items:center; gap:6px; }
+.historySearch button { padding:6px; border-radius:var(--r-s); }
+.historySearch input { flex:1;min-width:0;background:var(--bg-inset);padding:8px;border-radius:var(--r-s);color:var(--text); }
+.historyHits { overflow:auto;max-height:30vh;overscroll-behavior:contain; }
+.historyHits button { text-align:left;display:block;width:100%;overflow-wrap:anywhere; }
+.historyHits small { display:block;color:var(--accent-text); }
+.historySearch button:hover,.post.located { background:var(--accent-soft); }
+.post.located { box-shadow:inset 3px 0 var(--accent-text); }
+button.quote { text-align:left; overflow-wrap:anywhere; white-space:normal; max-width:100%; }
+button.quote:enabled:hover { color:var(--accent-text);text-decoration:underline; }

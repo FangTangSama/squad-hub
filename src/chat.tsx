@@ -13,6 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
+import { HistorySearch } from './history-search'
 import { MemberAvatar } from './member-avatar'
 import { invoke } from '@tauri-apps/api/core'
 import { windows } from './audio'
@@ -86,6 +87,15 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   const query = !busy && caret >= 0 ? mentionQuery(text, caret, c.mentionable ?? []) : undefined
   const active = query && choice < query.choices.length ? choice : 0
   const options = useRef<HTMLDivElement>(null)
+  const [focusId,highlight]=useState<number>()
+  function locate(id:number){
+    if (!data?.messages.some(m=>m.id===id)) {
+      if (before===id+1) { fail('原消息已删除或不可用'); return }
+      navigate([id+1])
+    }
+    follow.current=false
+    setJump(id)
+  }
   const [jump, setJump] = useState<number>()
   const [alertId, notify] = useState(session.mentioned(c) ? c.lastMention : undefined)
   useEffect(() => {
@@ -126,7 +136,13 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   }, [api, path, c.change, before, retry])
   useLayoutEffect(() => {
     if (!box.current || !data) return
-    if (jump && data.messages.some((m) => m.id === jump)) {
+    if (jump && !data.messages.some(m=>m.id===jump)) {
+      fail('原消息已删除或不可用')
+      setJump(undefined)
+      return
+    }
+    if (jump) {
+      highlight(jump)
       box.current.querySelector('[data-message="' + jump + '"]')?.scrollIntoView({ block: 'center' })
       setJump(undefined)
       return
@@ -147,6 +163,8 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
     return () => document.removeEventListener('visibilitychange', mark)
   }, [session, c.id, data, bottom, before])
   function navigate(next: number[]) {
+    setJump(undefined)
+    highlight(undefined)
     react(undefined)
     confirm(undefined)
     setData(undefined)
@@ -285,6 +303,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
         else attach(files[0])
       }}
     >
+      <HistorySearch session={session} path={path} revision={c.change} locate={locate}/>
       {dragging && (
         <div className="chatDropOverlay" aria-hidden>
           <Upload />
@@ -345,7 +364,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
               <article
                 data-message={m.id}
                 className={
-                  'post' +
+                  'post' + (focusId===m.id?' located':'') +
                   (mentioned ? ' mentioned' : '') +
                   (group ? ' grouped' : '') +
                   (menu === m.id || remove === m.id ? ' active' : '')
@@ -358,7 +377,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                 )}
                 <div className="postContent">
                   {!!m.reply && (
-                    <div className="quote">
+                    <button className="quote" disabled={!m.parentUser} title="查看原消息" onClick={()=>locate(m.reply)}>
                       <Reply />
                       {m.parentUser ? (
                         <>
@@ -368,7 +387,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                       ) : (
                         '原消息已删除'
                       )}
-                    </div>
+                    </button>
                   )}
                   {!group && (
                     <div className="postTitle">
