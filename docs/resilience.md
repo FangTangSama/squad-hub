@@ -111,3 +111,18 @@ node --test --test-concurrency=1 tests/avatars.mjs tests/nicknames.mjs tests/gam
 - 运行 release\QA-606c6a1\windows\squadhub.exe，保留同目录 WebView2Loader.dll。SHA256SUMS 包含四文件，Windows EXE c4491ab40c8c4c5366dc86e7d554448da480e125a887141816b91f35c64f4867。服务端另放 server 子目录。版本号保留 0.7.9，未签名的本地调试包。回退时关闭 QA 版，使用原安装。仅回退更新保护可使用 QA-93cc9ee，回退本次恢复后的代码用 QA-e32700f。均无需覆盖工作树。
 - 后续优先对有授权的真实硬件测双层硬编码负载、长时恢复和跨区听感。暂未验证 Mac 实机、签名安装与生产升级。直播目标不保证物理带宽或强制浏览器持续发主层。
 - 最终包入口：HUB_BIN 与 SQUAD_DESKTOP_BIN 指向 QA-606c6a1，& ./tests/native-smoke.ps1。第一次重启后 UI Automation 未找到复选框，已调整测试等待并先检查选择窗口按钮。不改应用代码。复测 exit 0（21.30s，.tools/packaged6b.log）输出 Native isolated login and muted join passed / Native default and viewer layer toggle passed / Native restart and muted rejoin passed / Native share dialog reopened / Native manual viewer layer preference restored。首次失败根因未完全确定。QA-e32700f、QA-93cc9ee、QA-606c6a1 各四项 SHA256 已重读核对，最终目录另有本地试用说明.txt。
+
+## 12 月 27 日 · QA-45633dc 房主更新面板
+- 工作树 C:\Users\sunru\Documents\ChatGPT\squad_resilience_080，dev/resilience-080，起点 d22bd01，应用提交 45633dc。原 master 64cc889 仍仅 M src/screen.ts，SHA256 F86742C6BBA3B39431FB208551DB639680BC81853BDBC6BD7FC74853204DFCD1。本阶段未改直播策略、服务器安装逻辑或生产设置。
+- 房主打开「用户设置 → 本机」时，旧版每 4 秒轮询，超时为 8 秒，慢请求重叠。改为收到结果后再等 4 秒，错误后等 8、16、32 秒，提供手动重试，卸载中止读取。读取失败、启动实例、版本、期限、计划时间、语音人数、直播或传输状态变化会撤销旧确认。安装中不显示再次安装入口。保护基于最新收到的状态，不保证两次轮询之间活动没有变化。
+- node --test tests/maintenance-panel.mjs → 修复前 .tools/panel-red.log 同时读取 2 次，预期 1 次。修复后 .tools/panel7b.log → pass 1, fail 0, duration_ms 4004.3996。使用模拟时钟和内存接口，验证慢读、退避、手动重试、确认撤销、模拟提交、版本切换、安装中与卸载取消。
+- npm.cmd run build → built in 5.09s，有分块提醒。GOMAXPROCS=2，server 下 go build -o ../.tools/hub7.exe . 及 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o ../.tools/hub7-darwin-arm64 .，src-tauri 下 cargo build --locked --offline -j 1 → Finished dev 4.45s, exit 0。见 .tools/{build7,go7,mac7,desktop7}.log。Windows QA 标识 dev.squadhub.resilience080。三个可执行文件都检出本轮前端资源名 index-CnoaHloM.js。
+- HUB_BIN 指向 release/QA-45633dc/server/hub.exe，LIVEKIT_BIN 指向原本地开发工具，node --test .tools/panel-entry7.mjs → pass 1, fail 0, duration_ms 10777.2257（.tools/entry7.log）。单页 Chrome、本地临时 Hub 与 LiveKit、虚拟账号。由登录进入房主设置，拦截管理接口模拟 503 和新直播。reads 3, posts 0。未真实触发安装。临时进程已退出。Windows 本轮仅构建与核对内嵌资源，原生登录和重启证据仍属 QA-606c6a1。
+- 最新本地调试包 release\QA-45633dc\windows\squadhub.exe，保留同目录 WebView2Loader.dll。SHA256 135b7082a3d9b748f230898d8cd90072ebae53359364e19dde6a04038e0843b9。QA-45633dc 与 QA-606c6a1 各四项 SHA256SUMS 均复核。版本号仍为 0.7.9，没有签名或发布。退出 QA 后可回原安装，或用保留的 QA-606c6a1 比较，未迁移任何原始数据。
+
+### 外部验收清单（待授权和设备，未执行）
+1. Windows 真机用同一游戏场景，分别记录不开播、单层和双层各 10 分钟的帧时间 P95、编码器类型、GPU 编码负载、上行和语音断续。切出游戏再返回，检查悬浮窗、手动静音与观看恢复。
+2. 在独立获准的跨区测试小队，用两个观众分别记录直连或中继、RTT、丢包和解码尺寸。先只限制一个下行，再单独限制主播上行，记录主层停发时间和恢复时间。核对手选目标不变，独立下行不应拖低另一名健康观众。
+3. Mac ARM64 隔离测试机使用临时数据和测试启动器，挂载与卸载测试盘，验证存储提示、安装计划、活动变化撤销确认和重启后静音回房。用合成数据库快照检查失败回退，勿指向正式数据。
+4. 签名升级仅在隔离 Windows 测试虚拟机和专用测试信任配置中验证。先快照，分别测试有效包、验签失败和断网，检查旧版可启动、文件传输阻止重启、重启后设置保留。不要用本 QA 调试包当安装器。
+当前停点为本地验收完成，下一步依赖上述设备或授权。
