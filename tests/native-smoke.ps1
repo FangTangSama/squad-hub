@@ -1,5 +1,5 @@
 ﻿# Local UI Automation fallback for WebView2 installations without a CDP endpoint.
-param([switch]$AudioOnly)
+param([switch]$AudioOnly,[switch]$ChatOnly)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 if (Get-Process squadhub,livekit-server -ErrorAction SilentlyContinue) { throw 'Close conflicting test processes first' }
@@ -47,6 +47,29 @@ try {
   (Find-SquadControl Button '加入小队').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   [void](Find-SquadControl Button '开麦*')
   'Native isolated login and muted join passed'
+  if ($ChatOnly) {
+    Start-Sleep -Milliseconds 1000
+    function Invoke-ChatButton($name) {
+      (Find-SquadControl Button $name).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
+    Invoke-ChatButton '打开文字频道 综合聊天'
+    $text = (Find-SquadControl Edit '输入消息').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $text.SetValue('合成中文检索')
+    Start-Sleep -Milliseconds 400
+    Invoke-ChatButton '发送消息'
+    [void](Find-SquadControl Text '合成中文检索')
+    Invoke-ChatButton '搜索聊天记录'
+    (Find-SquadControl Edit '搜索当前会话').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('中文检索')
+    Start-Sleep -Milliseconds 400
+    Invoke-ChatButton '搜索'
+    Invoke-ChatButton '*合成中文检索*'
+    'Native Chinese search passed'
+    Invoke-ChatButton '本地表情包'
+    [void](Find-SquadControl Button '*添加静态图片*')
+    Invoke-ChatButton '关闭表情包'
+    'Native local sticker picker passed'
+    return
+  }
   if ($AudioOnly) {
     foreach ($pass in 0,1) {
       if ($pass) {

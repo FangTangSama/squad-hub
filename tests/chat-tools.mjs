@@ -185,5 +185,34 @@ test('history search and reply with temporary account', { skip: !hub || !lk, tim
   const bytes = await read.arrayBuffer()
   assert.ok(bytes.byteLength <= 160 * 1024)
   console.log('Received PNG bytes / width,height,alpha', bytes.byteLength, size)
+  await button(p, '关闭表情包').click()
+  const dmResponse = await fetch(url + '/api/direct', {
+    headers: auth,
+    method: 'POST',
+    body: JSON.stringify({ member: 'Luna' }),
+  })
+  assert.equal(dmResponse.status, 200)
+  const dm = (await dmResponse.json()).id
+  const dmPath = url + '/api/channels/' + dm + '/messages'
+  const post = await fetch(dmPath, {
+    method: 'POST',
+    headers: { ...auth, Authorization: 'Bearer ' + Members.Luna },
+    body: JSON.stringify({ text: '仅限私聊' }),
+  })
+  assert.equal(post.status, 200)
+  const dmId = (await post.json()).id
+  await button(p, '打开与 Luna 的私聊').click()
+  await button(p, '搜索聊天记录').click()
+  await p.getByLabel('搜索当前会话').fill('仅限私聊')
+  await button(p, '搜索').click()
+  await p.locator('.historyHits button').filter({ hasText: '仅限私聊' }).click()
+  await p.locator('.post.located[data-message="' + dmId + '"]').waitFor()
+  const denied = await fetch(dmPath + '/search', {
+    method: 'POST',
+    headers: { ...auth, Authorization: 'Bearer ' + Members.Sol },
+    body: JSON.stringify({ query: '仅限私聊' }),
+  })
+  assert.equal(denied.status, 404)
+  console.log('Direct search and third-party denial passed')
   assert.deepEqual(errors, [])
 })

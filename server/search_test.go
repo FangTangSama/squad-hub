@@ -35,3 +35,27 @@ func TestSearchAccess(t *testing.T) {
 	x.call(200, "North", "PATCH", path, `{"name":"内部","kind":"text","private":true,"members":["East"],"version":1}`)
 	x.call(404, "West", "POST", path+"/messages/search", q)
 }
+
+func TestSparseSearchAndAttachmentQuote(t *testing.T) {
+	x := setupChannels(t)
+	path := "channels/general/messages"
+	id := field[int64](t, x.postMedia(200, "West", path, "{}", testJPGBytes, nil), "id")
+	x.call(200, "East", "POST", path, fmt.Sprintf(`{"text":"独有文字","reply":%d}`, id))
+	history := field[[]message](t, x.call(200, "West", "GET", path, ""), "messages")
+	if len(history) != 2 || history[1].ParentText != "[附件] 截图.png" {
+		t.Fatal("missing attachment preview")
+	}
+	if _, err := x.db.Exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<501)
+ INSERT INTO messages(channel,author,body,created) SELECT 'general','West','其他',n FROM seq`); err != nil {
+		t.Fatal(err)
+	}
+	page := x.call(200, "West", "POST", path+"/search", `{"query":"独有"}`)
+	cursor := field[int64](t, page, "next")
+	if cursor == 0 || len(field[[]searchHit](t, page, "hits")) != 0 {
+		t.Fatal("unbounded search")
+	}
+	page = x.call(200, "West", "POST", path+"/search", fmt.Sprintf(`{"query":"独有","before":%d}`, cursor))
+	if len(field[[]searchHit](t, page, "hits")) != 1 {
+		t.Fatal("lost sparse result")
+	}
+}
