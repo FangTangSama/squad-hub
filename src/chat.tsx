@@ -13,6 +13,8 @@ import {
   Upload,
   X,
 } from 'lucide-react'
+import { StickerPicker } from './sticker-picker'
+import { isSticker } from './stickers'
 import { HistorySearch } from './history-search'
 import { MemberAvatar } from './member-avatar'
 import { invoke } from '@tauri-apps/api/core'
@@ -221,7 +223,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
           const { poster, duration } = await captureVideoPoster(attachment, signal)
           signal.throwIfAborted()
           const form = new FormData()
-          form.append('message', JSON.stringify({ ...body, duration }))
+          form.append('message', JSON.stringify({ ...body, duration, sticker: isSticker(attachment) || undefined }))
           form.append('file', attachment)
           if (poster) form.append('poster', poster, 'poster.jpg')
           const response = await api.request('/api/channels' + path + '/media', 'POST', {}, form, signal)
@@ -616,6 +618,7 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
               >
                 <Paperclip />
               </button>
+              <StickerPicker scope={JSON.stringify([api.base,profile.user])} attach={attach} disabled={busy||!!file}/>
             </>
           )}
           <textarea

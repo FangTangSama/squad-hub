@@ -19,7 +19,7 @@ export type Attachment = {
   duration?: number
 }
 
-function useLocalURL(blob?: Blob) {
+export function useLocalURL(blob?: Blob) {
   const [source, setSource] = useState<{ blob: Blob; url: string }>()
   useEffect(() => {
     if (!blob) {

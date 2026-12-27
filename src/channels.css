@@ -1581,3 +1581,13 @@ header h2 b {
 .post.located { box-shadow:inset 3px 0 var(--accent-text); }
 button.quote { text-align:left; overflow-wrap:anywhere; white-space:normal; max-width:100%; }
 button.quote:enabled:hover { color:var(--accent-text);text-decoration:underline; }
+
+.stickerPanel { position:absolute;bottom:calc(100% + 6px);left:0;z-index:6;width:min(360px,100%);max-height:44vh;overflow:auto;background:var(--bg-raised);border:1px solid var(--bg-active);border-radius:var(--r-m);box-shadow:var(--shadow-1);padding:12px;}
+.stickerPanel header {display:flex;align-items:center;justify-content:space-between}
+.stickerPanel button {padding:5px;border-radius:var(--r-s);font-size:var(--fs-s);max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.stickerPanel button:hover {background:var(--bg-hover);color:var(--accent-text)}
+.stickerPanel img {object-fit:contain;vertical-align:middle}
+.stickerPanel small {display:block;color:var(--text-2);margin:6px 0}
+.stickerPanel input:not([hidden]) {display:block;background:var(--bg-inset);padding:8px;color:var(--text);width:100%}
+.stickerGrid {display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:4px}
+.stickerGrid>div {min-width:0;display:grid;justify-items:center;grid-template-columns:minmax(0,1fr)}
