@@ -922,6 +922,29 @@ select option {
 .offlineInventory li:last-child {
   border-bottom: 0;
 }
+.inventoryEstimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.offlineInventory li label {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.offlineInventory input[type='checkbox'] {
+  appearance: auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--ok);
+}
 .offlineInventory strong {
   color: var(--text);
   font-weight: var(--fw-medium);
