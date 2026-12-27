@@ -128,13 +128,29 @@ export function ServerCountdown({ session }: { session: Session }) {
   )
 }
 
+function planKey(state: ReleaseState) {
+  return JSON.stringify([state.boot, state.pending, state.deadline])
+}
+
+function confirmationKey(state: ReleaseState) {
+  const a = state.activity
+  return JSON.stringify([
+    planKey(state), state.applying, state.installAt, a?.unknown, a?.voice, a?.live, a?.transfers,
+  ])
+}
+
 export function ServerUpdate({ session }: { session: Session }) {
   const [state, setState] = useState<ReleaseState>()
   const [confirm, setConfirm] = useState('')
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [failed, setFailed] = useState(false)
+  // A reply belongs to one launcher boot and queued release, even when a
+  // second release appears before the first POST completes.
+  const [submission, setSubmission] = useState({ plan: '', message: '', busy: false })
   useEffect(() => {
-    let stopped = false
+    const stop = new AbortController()
+    let timer: number | undefined
+    let failures = 0
     async function read() {
       try {
         const res = await session.api.request(
@@ -142,49 +158,66 @@ export function ServerUpdate({ session }: { session: Session }) {
           'GET',
           {},
           undefined,
-          AbortSignal.timeout(8000),
+          AbortSignal.any([stop.signal, AbortSignal.timeout(8000)]),
         )
         const info: ReleaseState = await res.json()
-        if (!stopped) setState(info)
+        if (stop.signal.aborted) return
+        failures = 0
+        setFailed(false)
+        setState(info)
+        setConfirm(previous => previous === confirmationKey(info) ? previous : '')
       } catch {
-        if (!stopped) setState(undefined)
+        if (stop.signal.aborted) return
+        failures++
+        setState(undefined)
+        setConfirm('')
+        setFailed(true)
+      } finally {
+        if (!stop.signal.aborted) timer = window.setTimeout(read, 4000 * 2 ** Math.min(failures, 3))
       }
     }
     void read()
-    const timer = window.setInterval(read, 4000)
     return () => {
-      stopped = true
-      clearInterval(timer)
+      stop.abort()
+      clearTimeout(timer)
     }
-  }, [session])
+  }, [session, retry])
+  if (failed) return (
+    <div className="clientUpdate">
+      <span role="status">暂时无法读取服务端更新状态，将自动重试。</span>
+      <button type="button" onClick={() => { setFailed(false); setRetry(n => n + 1) }}>重试读取</button>
+    </div>
+  )
   if (!state) return null
+  const plan = planKey(state)
+  const confirmed = confirm === confirmationKey(state)
+  const { busy, message } = submission.plan === plan ? submission : { busy: false, message: '' }
   async function install() {
-    if (!state?.pending || busy) return
-    if (confirm !== state.pending) {
-      setConfirm(state.pending)
-      setMessage('')
+    if (!state?.pending || state.applying || busy) return
+    if (!confirmed) {
+      setConfirm(confirmationKey(state))
+      setSubmission({ plan, busy: false, message: '' })
       return
     }
-    setBusy(true)
+    setConfirm('')
+    setSubmission({ plan, busy: true, message: '正在通知启动器…' })
     try {
       await session.api.request(
-        '/api/admin/updates/' + encodeURIComponent(confirm) + '/now',
+        '/api/admin/updates/' + encodeURIComponent(state.pending) + '/now',
         'POST',
         {},
         undefined,
         AbortSignal.timeout(10000),
       )
-      setMessage('已通知启动器，服务即将重启')
+      setSubmission(old => old.plan === plan ? { plan, busy: true, message: '已通知启动器，服务即将重启' } : old)
     } catch {
-      setMessage('更新请求未确认，请检查服务状态')
-      setBusy(false)
+      setSubmission(old => old.plan === plan ? { plan, busy: false, message: '更新请求未确认，请检查服务状态' } : old)
     }
-    setConfirm('')
   }
   return (
     <div className="clientUpdate">
       <strong>Mac 服务端 {state.current}</strong>
-      {state.pending ? (
+      {state.applying ? <span>正在安装 {state.pending}，等待服务重启</span> : state.pending ? (
         <>
           <span>{state.pending} 已就绪</span>
           {state.deadline ? (
@@ -205,11 +238,11 @@ export function ServerUpdate({ session }: { session: Session }) {
               </span>
             </>
           ) : <span>当前启动器将在全员离线后安装。</span>}
-          {confirm === state.pending && <span role="alert">立即更新会中断所有人的语音、直播和传输。</span>}
+          {confirmed && <span role="alert">立即更新会中断所有人的语音、直播和传输。</span>}
           <button disabled={busy} onClick={() => void install()}>
-            {confirm === state.pending ? '确认中断并更新' : '立即更新'}
+            {confirmed ? '确认中断并更新' : '立即更新'}
           </button>
-          {confirm === state.pending && <button onClick={() => setConfirm('')}>继续等待</button>}
+          {confirmed && <button onClick={() => setConfirm('')}>继续等待</button>}
         </>
       ) : (
         <span>{state.result || '没有待安装的版本'}</span>
