@@ -41,6 +41,8 @@ import { ServerCountdown } from './updates'
 import { MemberPanel, Roster, Stage, Player } from './lobby'
 import { Modal, Settings } from './options'
 import { chimes, type Effects } from './cues'
+import { preference } from './device'
+import { restoreStreamChoice } from './quality'
 import { presets, saveCodec, storedCodec, type StreamCodec } from './room'
 import { FileInbox, useFileList } from './file-inbox'
 import { download, format, message, type Status } from './files'
@@ -101,11 +103,17 @@ function Hub({ session, leave, forget, notice }: HubProps) {
   const unread = session.channels.some((c) => c.kind === 'text' && session.unread(c))
   const [tab, setTab] = useState<'voice' | 'files' | 'chat'>(inVoice ? 'voice' : 'chat'),
     [expand, setExpand] = useState('')
+  const streamKey = 'squadhub.share.v1.' + presets[0].height
+  const [choice, setChoice] = useState(() => restoreStreamChoice(preference(streamKey), presets))
+  const { quality, rate, simulcast } = choice
+  function changeStream(patch: Partial<typeof choice>) {
+    const next = { ...choice, ...patch }
+    const { height, fps } = presets[next.quality]
+    setChoice(next)
+    preference(streamKey, JSON.stringify({ height, fps, rate: next.rate, simulcast: next.simulcast }))
+  }
   const [dialog, setDialog] = useState(''),
-    [quality, setQuality] = useState(0),
-    [rate, setRate] = useState(25),
     [sound, setSound] = useState(true),
-    [simulcast, setSimulcast] = useState(true),
     [codec, setCodec] = useState<StreamCodec>(storedCodec)
   const [to, setTo] = useState(others[0] ?? '')
   const fileList = useFileList(session, tab === 'files')
@@ -710,7 +718,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
       {dialog === 'share' && (
         <Modal title="共享画面" close={close}>
           <p>
-            按所选分辨率推流。上行或编码吃紧时优先降帧、降低码率，恢复后尽量回到目标帧率。实际清晰度受共享窗口、设备和带宽限制。
+            本机会记住画质、码率和省流层设置。上行受限时优先降帧和码率，所选档位保持不变。
           </p>
           <div className="choices">
             {presets.map((p, i) => (
@@ -718,8 +726,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                 key={i}
                 aria-pressed={quality === i}
                 onClick={() => {
-                  setQuality(i)
-                  setRate(p.mbps)
+                  changeStream({ quality: i, rate: p.mbps })
                 }}
               >
                 {p.height}p{p.fps}
@@ -751,7 +758,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             min="2"
             max="25"
             value={rate}
-            onChange={(e) => setRate(+e.target.value)}
+            onChange={(e) => changeStream({ rate: +e.target.value })}
           />
           <label className="check">
             <input type="checkbox" checked={sound} onChange={(e) => setSound(e.target.checked)} />
@@ -761,12 +768,19 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             同时分享声音
           </label>
           <label className="check">
-            <input type="checkbox" checked={simulcast} onChange={(e) => setSimulcast(e.target.checked)} />
+            <input type="checkbox" checked={simulcast} onChange={(e) => changeStream({ simulcast: e.target.checked })} />
             <span>
               <Check />
             </span>
-            为弱网观众增加省流层（按各自网络自动切换，最高 540p，需设备和服务器支持，会增加上行负载）
+            为弱网观众增加省流层
           </label>
+          <p>
+            {!simulcast
+              ? '只发主层，适合上行有限时优先保留分辨率。弱网观众可能卡顿。'
+              : codec === 'h264'
+                ? '观众可独立降档。额外编码会占用上行，带宽不足时浏览器可能暂停主层，所有人暂时只收到省流层。'
+                : '此编码可能只提供单层画面。需要观众独立降档时建议选择 H.264。'}
+          </p>
           {windows && sound && (
             <label className="line">
               声音来源

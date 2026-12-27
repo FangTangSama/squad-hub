@@ -24,6 +24,25 @@ export function streamPresets(aspect = screenAspect()) {
     { width: 1280, height: 720, fps: 30, mbps: 4 },
   ]
 }
+// Store the chosen target, never runtime encoder telemetry or capture permissions.
+export function restoreStreamChoice(raw: string | null, presets: ReturnType<typeof streamPresets>) {
+  const defaults = { quality: 0, rate: presets[0].mbps, simulcast: true }
+  if (!raw) return defaults
+  try {
+    const saved = JSON.parse(raw)
+    const quality = presets.findIndex(p => p.height === saved?.height && p.fps === saved?.fps)
+    if (quality < 0) return defaults
+    return {
+      quality,
+      rate: Number.isInteger(saved.rate) && saved.rate >= 2 && saved.rate <= 25
+        ? Number(saved.rate) : presets[quality].mbps,
+      simulcast: saved.simulcast !== false,
+    }
+  } catch {
+    return defaults
+  }
+}
+
 // Keep the additional feed small. It is a separate encoding, never a
 // replacement for the streamer's selected target. Use the short edge so
 // portrait and ultrawide sources are not stretched.

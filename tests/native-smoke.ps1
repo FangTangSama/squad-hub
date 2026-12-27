@@ -58,6 +58,10 @@ try {
   $client = Start-SquadTestClient
   [void](Find-SquadControl Button '开麦*')
   'Native restart and muted rejoin passed'
+  (Find-SquadControl Button '共享画面*').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $restored = (Find-SquadControl CheckBox '*为弱网观众增加省流层*').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+  if ($restored.Current.ToggleState -ne 'Off') { throw 'Lost manual layer choice on restart' }
+  'Native manual viewer layer preference restored'
 } finally {
   try { Close-SquadTestClient } finally {
     foreach ($child in @($hub,$lk)) {

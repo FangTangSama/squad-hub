@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dimensions, streamPresets, receiverLayer, readStats, sample, screenAspect } from '../src/quality.ts'
+import { restoreStreamChoice, dimensions, streamPresets, receiverLayer, readStats, sample, screenAspect } from '../src/quality.ts'
 
 test('all manual targets keep their resolution, fps and main bitrate budget', () => {
   for (const aspect of [16 / 9, 16 / 10]) {
@@ -151,4 +151,17 @@ test('simulcast ignores stale high dimensions during congestion and detects reco
   assert.equal(tick(1000, 176, 115, 720, first, 'none').lowOnly, false)
   assert.equal(tick(1000, 176, 102, 720, first).lowOnly, false)
   assert.equal(tick(4000, 176, 115, 720, first).lowOnly, false)
+})
+
+test('manual choices survive relaunch, stale settings cannot select another target', () => {
+  const presets = streamPresets(16 / 9)
+  const saved = { height: 720, fps: 30, rate: 3, simulcast: false }
+  const restore = data => restoreStreamChoice(JSON.stringify(data), presets)
+  assert.deepEqual(restore(saved), {quality:3, rate:3, simulcast:false})
+  assert.equal(restore({...saved,rate:99}).rate, 4)
+  assert.equal(restore({...saved,rate:2.5}).rate, 4)
+  assert.equal(restore({...saved,simulcast:'false'}).simulcast, true)
+  for (const raw of ['{',null,'null',JSON.stringify({...saved,height:800})]) {
+    assert.deepEqual(restoreStreamChoice(raw,presets), {quality:0,rate:25,simulcast:true})
+  }
 })
