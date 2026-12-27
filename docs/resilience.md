@@ -72,3 +72,8 @@ node --test --test-concurrency=1 tests/avatars.mjs tests/nicknames.mjs tests/gam
 - 基线 node --test tests/connect-cancel.mjs 在等待“取消连接”时超时（.tools/connect-before.log）。手动登录和已保存登录新增取消，维护重连取消传递至 join、频道、语音及重试等待。凭据写入阶段不提供取消。保留同账号被顶下线时不自动抢回的规则。
 - npm.cmd run build → built in 3.03s。server 下 go build -o ../.tools/hub2.exe .，设置 HUB_BIN 为该绝对路径，LIVEKIT_BIN 同上。node --test tests/connect-cancel.mjs → pass 1, fail 0, skipped 0, duration_ms 19349.9156（.tools/connect-after.log）。本机 Chrome 真实登录入口，模拟维护 boot 切换，挂起 API 后用户取消，正常恢复时关麦且保留文字草稿。
 - 下一项为离线文件分块回执丢失后的安全续传，继续使用临时成员和回环 Hub。
+
+## 第二轮 · 离线分块恢复
+- 9394540 后，node --test tests/file-recovery.mjs 旧版在服务端已保存分块、回执丢失时等待投递成功超时（.tools/file-before.log）。现用 HEAD 核对总长和偏移再续传，下载仅在 206、范围与长度匹配后落盘，保留完整 SHA 校验。只对网络故障和有限临时状态重试 3 次，间隔 750/1500/3000 ms，用户暂停可打断等待，413 立即报错。初次创建请求和本地磁盘写入不自动重试。
+- npm.cmd run build → built in 3.02s，重建 hub2.exe。node --test tests/file-recovery.mjs → pass 1, fail 0, skipped 0, duration_ms 22850.1426（.tools/file-after.log）。临时两段文件，首尾回执丢失、中间 502、范围下载中断、暂停、限额及连续 503 均通过。使用 Chrome 隔离存储。
+- 下一步为文件列表错误恢复、搜索及长列表渲染。

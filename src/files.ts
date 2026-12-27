@@ -35,7 +35,18 @@ export type Maintenance = {
 }
 export type Status = (label: string, n: number, total: number) => void
 const step = 4 * 1024 * 1024
-export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+export function pause(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = window.setTimeout(finish, ms)
+    if (signal?.aborted) finish()
+    else signal?.addEventListener('abort', finish, { once: true })
+  })
+}
 export const format = (n: number) => {
   if (!n) return '0 B'
   const unit = Math.min(4, Math.floor(Math.log(n) / Math.log(1024)))
@@ -60,6 +71,42 @@ export class RequestError extends Error {
   ) {
     super(message)
   }
+}
+
+const retryable = [408, 502, 503, 504]
+const networkSignal = (signal: AbortSignal, ms: number) =>
+  AbortSignal.any([signal, AbortSignal.timeout(ms)])
+
+// Only retry network operations. Disk writes, digest updates and permission
+// failures must never be repeated by the recovery loop.
+async function retryTransfer<T>(
+  signal: AbortSignal,
+  onRetry: (label: string) => void,
+  request: (attempt: number) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted()
+    try {
+      return await request(attempt)
+    } catch (error) {
+      signal.throwIfAborted()
+      const transient = error instanceof RequestError
+        ? retryable.includes(error.status) || error.status === 409
+        : error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError')
+      if (!transient) throw error
+      if (attempt >= 3) throw Error('传输中断，重选同一文件可续传')
+      onRetry('连接中断，正在重试 ' + (attempt + 1) + '/3')
+      await pause(750 * 2 ** attempt, signal)
+    }
+  }
+}
+
+function uploadOffset(response: Response, size: number) {
+  const value = response.headers.get('Upload-Offset')
+  const offset = Number(value)
+  if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(offset) || offset > size)
+    throw Error('服务器进度无效')
+  return offset
 }
 
 export class API {
@@ -117,8 +164,9 @@ export class API {
   async list(): Promise<{ files: Stored[]; storage: boolean }> {
     return (await this.request('/api/files')).json()
   }
-  async link(id: string) {
-    const t = await (await this.request('/api/files/' + id + '/ticket', 'POST')).json()
+  async link(id: string, signal?: AbortSignal) {
+    const timeout = signal ? networkSignal(signal, 15000) : AbortSignal.timeout(15000)
+    const t = await (await this.request('/api/files/' + id + '/ticket', 'POST', {}, undefined, timeout)).json()
     if (!t.path?.startsWith('/media/')) throw Error('链接无效')
     return this.base + t.path
   }
@@ -135,25 +183,41 @@ export class API {
         'Upload-Metadata': 'filename ' + meta(f.name) + ',recipient ' + meta(to) + ',sha256 ' + meta(hash),
       },
       undefined,
-      signal,
+      networkSignal(signal, 60000),
     )
-    const path = res.headers.get('Location')!
-    let pos = Number(
-      (await this.request(path, 'HEAD', tus, undefined, signal)).headers.get('Upload-Offset'),
-    )
-    if (!Number.isSafeInteger(pos) || pos < 0 || pos > f.size) throw Error('服务器进度无效')
+    const path = res.headers.get('Location')
+    if (!path?.startsWith('/api/files/')) throw Error('离线投递地址无效')
+    const queryOffset = async () => {
+      const head = await this.request(path, 'HEAD', tus, undefined, networkSignal(signal, 60000))
+      if (head.headers.get('Upload-Length') !== String(f.size)) throw Error('服务器文件大小不一致')
+      return uploadOffset(head, f.size)
+    }
+    let pos = 0
+    const recovering = (label: string) => status(label, pos, f.size)
+    pos = await retryTransfer(signal, recovering, queryOffset)
     status('离线投递', pos, f.size)
     while (pos < f.size) {
-      const slice = f.slice(pos, pos + step)
-      const r = await this.request(
-        path,
-        'PATCH',
-        { ...tus, 'Upload-Offset': String(pos), 'Content-Type': 'application/offset+octet-stream' },
-        slice,
-        signal,
-      )
-      pos += slice.size
-      if (Number(r.headers.get('Upload-Offset')) !== pos) throw Error('服务器进度不一致，请重选文件续传')
+      pos = await retryTransfer(signal, recovering, async attempt => {
+        if (attempt) {
+          // A lost PATCH receipt may mean some or all of the chunk is on disk.
+          const saved = await queryOffset()
+          if (saved < pos) throw Error('服务器进度已回退，请重选同一文件续传')
+          if (saved === f.size) return saved
+          pos = saved
+          status('离线投递', pos, f.size)
+        }
+        const slice = f.slice(pos, pos + step)
+        const r = await this.request(
+          path,
+          'PATCH',
+          { ...tus, 'Upload-Offset': String(pos), 'Content-Type': 'application/offset+octet-stream' },
+          slice,
+          networkSignal(signal, 600000),
+        )
+        const saved = uploadOffset(r, f.size)
+        if (saved !== pos + slice.size) throw Error('服务器进度不一致，请重选文件续传')
+        return saved
+      })
       status('离线投递', pos, f.size)
     }
   }
@@ -238,7 +302,7 @@ export async function hashPrefix(s: Sink, signal: AbortSignal) {
 export async function download(api: API, f: Stored, status: Status, signal: AbortSignal, begin: () => Promise<void>) {
   if (!desktop && !('showSaveFilePicker' in window)) {
     const a = document.createElement('a')
-    a.href = (await api.link(f.ID)) + '&download=1'
+    a.href = (await api.link(f.ID, signal)) + '&download=1'
     a.click()
     return
   }
@@ -261,19 +325,35 @@ export async function download(api: API, f: Stored, status: Status, signal: Abor
       if ((await check.json()).sha !== h.digest('hex')) throw Error('已有文件内容不同，请另存为')
       h.load(state)
     }
-    let url = await api.link(f.ID)
+    const recovering = (label: string) => status(label, pos, f.Size)
+    const ticket = () => api.link(f.ID, signal)
+    let url = await retryTransfer(signal, recovering, ticket)
     let refreshed = false
     while (pos < f.Size) {
       const end = Math.min(pos + step, f.Size)
-      const r = await fetch(url, { headers: { Range: 'bytes=' + pos + '-' + (end - 1) }, signal })
-      if (r.status === 403 && !refreshed) {
-        url = await api.link(f.ID)
-        refreshed = true
-        continue
-      }
-      if (r.status !== 206) throw Error('下载中断，重新选择同一文件可续传')
-      const data = new Uint8Array(await r.arrayBuffer())
-      if (data.length !== end - pos) throw Error('下载长度异常')
+      const data = await retryTransfer(signal, recovering, async () => {
+        const range = pos + '-' + (end - 1)
+        const r = await fetch(url, {
+          headers: { Range: 'bytes=' + range },
+          signal: networkSignal(signal, 600000),
+          redirect: 'error',
+        })
+        if (r.status === 403 && !refreshed) {
+          await r.body?.cancel()
+          url = await ticket()
+          refreshed = true
+          return
+        }
+        if (r.status !== 206 || r.headers.get('Content-Range') !== 'bytes ' + range + '/' + f.Size) {
+          await r.body?.cancel()
+          throw new RequestError(r.status, '下载中断，重新选择同一文件可续传')
+        }
+        const bytes = new Uint8Array(await r.arrayBuffer())
+        if (bytes.length !== end - pos) throw Error('下载长度异常')
+        return bytes
+      })
+      if (!data) continue
+      signal.throwIfAborted()
       h.update(data)
       await sink.write(data)
       refreshed = false

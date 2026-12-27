@@ -3,7 +3,7 @@ import { ArrowRight, Eye, EyeOff, KeyRound, Link2, LoaderCircle, MicOff, X, Chec
 import { desktop } from './room'
 import { Session } from './session'
 export type { Session } from './session'
-import { API, message, RequestError } from './files'
+import { API, message, pause, RequestError } from './files'
 import { saveLogin, getLogin, forgetLogin, type Login } from './device'
 import { chimes } from './cues'
 import { Avatar, Mark, World } from './art'
@@ -14,19 +14,6 @@ export type HubProps = {
   leave: () => void
   forget: () => Promise<void>
   notice: (s: string) => void
-}
-
-function retryDelay(signal: AbortSignal) {
-  return new Promise<void>((resolve) => {
-    const finish = () => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', finish)
-      resolve()
-    }
-    const timer = window.setTimeout(finish, 1300)
-    if (signal.aborted) finish()
-    else signal.addEventListener('abort', finish, { once: true })
-  })
 }
 
 function SignIn({
@@ -338,7 +325,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
         } catch (e) {
           if (next || ctrl.signal.aborted || (e instanceof RequestError && e.status === 401)) throw e
         }
-        await retryDelay(ctrl.signal)
+        await pause(1300, ctrl.signal)
       }
       if (!ctrl.signal.aborted) setError('小队连接已断开，请重新加入。')
     } catch {
