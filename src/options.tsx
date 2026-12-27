@@ -23,6 +23,7 @@ import { ProfileSettings } from './profile-settings'
 import { MemberSettings } from './members'
 import { StorageStatus } from './storage'
 import { OfflineInventory } from './offline-inventory'
+import { MicControls } from './mic-controls'
 import { ClientUpdate, ServerUpdate } from './updates'
 import { themes, useTheme } from './themes'
 
@@ -522,7 +523,7 @@ export function Settings({
       <div className="choices navTabs">
         <button aria-pressed={page === 'audio'} onClick={() => setPage('audio')}>
           <Volume2 />
-          提示音
+          声音
         </button>
         <button aria-pressed={page === 'keys'} onClick={() => setPage('keys')}>
           <Keyboard />
@@ -535,6 +536,7 @@ export function Settings({
       </div>
       {page === 'audio' && (
         <div className="settingsPage" key="audio">
+          <MicControls v={session.voice} />
           <div className="line">
             <strong>启用提示音</strong>
             <Switch

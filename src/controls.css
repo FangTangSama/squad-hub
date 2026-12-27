@@ -995,3 +995,21 @@ select option {
 .tabular {
   font-variant-numeric: tabular-nums lining-nums;
 }
+
+.micControls {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 16px;
+  background: var(--bg-inset);
+  padding: 14px;
+  border-radius: var(--r-l);
+  font-size: var(--fs-s);
+}
+.micControls label {display: grid; gap: 5px}
+.micControls small {color: var(--text-2); line-height: 1.55}
+.micControls button, .volume button {color: var(--text-2); background: var(--bg-raised); border-radius: var(--r-m); padding: 6px 10px}
+.micControls button[aria-checked=true] b {color:var(--ok)}
+.volume button[aria-pressed=true] {color:var(--warn)}
+.micMeter {position:relative;height:8px;border-radius:5px;background:var(--line-strong)}
+.micMeter i {display:block;height:100%;background:var(--ok);border-radius:inherit}
+.micMeter b {position:absolute;top:-3px;height:14px;width:2px;background:var(--text)}

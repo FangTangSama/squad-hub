@@ -1,5 +1,6 @@
 import {
   AudioPresets,
+  LocalAudioTrack,
   Room,
   RoomEvent,
   Track,
@@ -14,6 +15,7 @@ import { Soundboard } from './board'
 import { gameTrack } from './audio'
 import { chimes } from './cues'
 import { preference } from './device'
+import { MicProcessor, type MicChoice } from './mic'
 import { Screen } from './screen'
 import { streamPresets, receiverLayer } from './quality'
 import type { API } from './files'
@@ -62,6 +64,7 @@ export class Voice {
     listener: string,
   ) {
     this.mixScope = 'squadhub.audio.' + JSON.stringify([api.base, listener])
+    this.input = new MicProcessor(this.mixScope + '.input', () => this.fallbackMic())
     const r = this.room
     this.board = new Soundboard(r, warn, api)
     r.on(RoomEvent.ParticipantConnected, () => {
@@ -74,7 +77,10 @@ export class Voice {
         refresh()
       })
       .on(RoomEvent.ActiveSpeakersChanged, refresh)
-      .on(RoomEvent.TrackMuted, refresh)
+      .on(RoomEvent.TrackMuted, (pub,p) => {
+        if (p === r.localParticipant && pub.source === Microphone) this.input.allow(false)
+        refresh()
+      })
       .on(RoomEvent.TrackUnmuted, refresh)
       .on(RoomEvent.LocalTrackPublished, (pub) => {
         if (this.closed) {
@@ -255,25 +261,74 @@ export class Voice {
   toggleMic() {
     if (!this.ptt) this.mic(!this.wanted)
   }
+  readonly input: MicProcessor
+  private get micTrack() {
+    const track = this.room.localParticipant.getTrackPublication(Microphone)?.track
+    return track instanceof LocalAudioTrack ? track : undefined
+  }
+  private fallbackMic() {
+    this.micQueue = this.micQueue.then(async () => {
+      if (this.closed) return
+      const track = this.micTrack
+      if (track?.getProcessor() === this.input) await track.stopProcessor()
+      this.input.failed = true
+      this.warn('音频处理不可用，已回到基础麦克风')
+      this.refresh()
+    }).catch(() => this.mic(false))
+  }
+  changeInput(patch: Partial<MicChoice>) {
+    this.input.configure(patch)
+    this.input.failed = false
+    this.refresh()
+    this.micQueue = this.micQueue.then(async () => {
+      const track = this.micTrack
+      if (this.closed || !track || !this.wanted) return
+      await this.input.apply(track)
+      if (this.input.failed) this.warn('无法启动语音处理，正在使用基础麦克风')
+      this.refresh()
+    }).catch(() => this.fallbackMic())
+  }
   mic(on: boolean) {
     if (this.closed || this.listenOnly) return
     this.wanted = on
+    if (!on) this.input.allow(false)
     const quiet = this.ptt
     this.micQueue = this.micQueue
       .then(async () => {
         if (this.closed) return
-        const wasOn = this.room.localParticipant.isMicrophoneEnabled
-        await this.room.localParticipant.setMicrophoneEnabled(
-          this.wanted,
-          { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          { audioPreset: AudioPresets.speech, dtx: true, red: true },
-        )
-        const isOn = this.room.localParticipant.isMicrophoneEnabled
+        const self = this.room.localParticipant
+        const wasOn = self.isMicrophoneEnabled
+        const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        const publish = { audioPreset: AudioPresets.speech, dtx: true, red: true }
+        if (this.wanted && this.input.needed && !this.micTrack) {
+          // Attach before publishing so the first packet also uses the gate.
+          const [track] = await self.createTracks({audio, video:false})
+          try {
+            if (!(track instanceof LocalAudioTrack)) throw Error()
+            await this.input.apply(track)
+            if (this.closed || !this.wanted) { track.stop(); return }
+            this.input.allow(true)
+            await self.publishTrack(track, { ...publish, source: Microphone })
+          } catch (error) {
+            track?.stop()
+            throw error
+          }
+        } else {
+          if (this.wanted && this.micTrack) await this.input.apply(this.micTrack)
+          if (this.closed) return
+          await self.setMicrophoneEnabled(this.wanted, audio, publish)
+        }
+        if (!this.wanted || this.closed) this.input.allow(false)
+        else this.input.allow(self.isMicrophoneEnabled)
+        if (this.input.failed && this.wanted) this.warn('语音处理不可用，正在使用基础麦克风')
+        const isOn = self.isMicrophoneEnabled
         if (!this.closed && !quiet && !this.ptt && isOn !== wasOn) chimes.play(isOn ? 'on' : 'off')
         this.refresh()
       })
       .catch(() => {
         this.wanted = false
+        this.input.allow(false)
+        this.micTrack?.mute().catch(() => this.micTrack?.stop())
         this.warn('无法使用麦克风，请检查系统权限')
       })
   }
@@ -521,6 +576,7 @@ export class Voice {
     this.nativeStop = undefined
     this.shareAudioPid = 0
     this.closed = true
+    this.input.allow(false)
     this.room.localParticipant.getTrackPublication(Microphone)?.track?.stop()
     this.playback.forEach((_, id) => this.detach(id))
     this.watching = ''
