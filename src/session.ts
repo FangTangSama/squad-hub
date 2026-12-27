@@ -248,6 +248,13 @@ export class Session {
   private seen = new Map<string, number>()
   private stop = new AbortController()
   private updateTimer?: number
+  private failures = 0
+  retryPending = false
+  retryChannels = () => {
+    if (this.closed || !this.retryPending) return
+    clearTimeout(this.updateTimer)
+    void this.poll()
+  }
   private pathsTimer?: number
   private maintenanceTimer?: number
   countdown?: { version: string; at: number; forced: boolean }
@@ -529,6 +536,7 @@ export class Session {
     }
     this.syncing = false
     void this.poll()
+    window.addEventListener('online', this.retryChannels, { signal: this.stop.signal })
     void this.pollPaths()
     void this.pollGames()
     if (this.profile.roles?.videoProtection) void this.pollVideoProtection()
@@ -605,22 +613,31 @@ export class Session {
   }
   private async poll() {
     if (this.closed) return
+    // After a failure request a snapshot instead of waiting up to 22s for a change.
+    const recovering = this.retryPending
+    if (recovering) {
+      this.retryPending = false
+      this.refresh()
+    }
+    const revision = this.revision
     let delay = 0
     try {
       const response = await this.api.request(
-        '/api/channels?since=' + encodeURIComponent(this.revision),
+        recovering ? '/api/channels' : '/api/channels?since=' + encodeURIComponent(revision),
         'GET',
         {},
         undefined,
-        AbortSignal.any([this.stop.signal, AbortSignal.timeout(35000)]),
+        AbortSignal.any([this.stop.signal, AbortSignal.timeout(recovering ? 8000 : 35000)]),
       )
       const result: Directory | undefined = response.status === 204 ? undefined : await response.json()
       if (this.closed) return
+      this.failures = 0
       const wasSyncing = this.syncing
       const hadUpdate = this.updateAvailable
       this.syncing = false
       this.checkVersion(response.headers.get('X-SquadHub-Version'))
-      if (result) this.directory(result)
+      // A direct chat or member action may already have loaded a newer directory.
+      if (result && this.revision === revision) this.directory(result)
       else if (wasSyncing || hadUpdate !== this.updateAvailable) this.refresh()
     } catch (e) {
       if (this.closed) return
@@ -629,11 +646,12 @@ export class Session {
         void this.dispose()
         return
       }
-      if (!this.syncing) {
-        this.syncing = true
-        this.refresh()
-      }
-      delay = 2500
+      this.syncing = true
+      this.retryPending = true
+      // Spread reconnects across members after a shared outage, capped at 30s.
+      const ceiling = Math.min(30000, 2000 * 2 ** Math.min(this.failures++, 4))
+      delay = Math.round(ceiling * (0.75 + Math.random() / 4))
+      this.refresh()
     }
     if (!this.closed) this.updateTimer = window.setTimeout(() => void this.poll(), delay)
   }

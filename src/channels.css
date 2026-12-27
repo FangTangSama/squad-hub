@@ -181,6 +181,18 @@ header h2 b {
 }
 .syncing {
   color: var(--warn);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+}
+.syncing button {
+  color: inherit;
+  font-size: inherit;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+.syncing button:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .gameStatus {
   color: var(--ok);

@@ -12,3 +12,7 @@
 1. 频道长轮询失败时避免固定频率重试，恢复网络或手动重试时立刻刷新，保持语音。用本地 Hub、LiveKit、Chrome 从登录入口验收。
 2. 处理共享声音切换和停止并发，保护麦克风，验证资源释放。
 3. 回归私聊、音视频、存储，交付独立本地构建、限制和回滚步骤。
+
+## 频道恢复
+- 失败后 1.5–30 秒带随机偏移的指数退避。重试时直接读目录，避免等待 22 秒长轮询。恢复网络和点击重试共用入口，注销移除监听。防止旧请求覆盖新目录。
+- npm.cmd run build → built in 2.89s。重建 Hub 后 node --test tests/channel-recovery.test.mjs → pass 1, fail 0, skipped 0, duration_ms 7926.6105（.tools/recovery.log）。随后改名 tests/channel-recovery.mjs 以免和默认测试并发占用 LiveKit 端口。HUB_BIN 设为本工作树 .tools/hub.exe 绝对路径，LIVEKIT_BIN 设为原 .tools/lkwin/livekit-server.exe。仅回环地址，临时账号，Chrome 合成设备，模拟 HTTP 503 与 online 事件。

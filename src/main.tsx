@@ -423,7 +423,15 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             </span>
           )}
           <span className="spacer" />
-          {session.syncing && <small className="syncing">正在同步频道</small>}
+          {session.syncing && (
+            <div className="syncing" role="status">
+              {session.retryPending ? (
+                <button onClick={session.retryChannels} title="频道同步中断，将自动重试">
+                  重试同步
+                </button>
+              ) : '正在同步频道…'}
+            </div>
+          )}
           {inVoice && !v.room.canPlaybackAudio && (
             <button className="enableAudio" onClick={() => void v.room.startAudio()}>
               <Volume2 />
