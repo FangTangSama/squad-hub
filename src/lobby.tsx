@@ -713,22 +713,31 @@ export function MemberPanel({
       )}
       {v.room.remoteParticipants.has(id) &&
         [false, true].map((game) => (
-          <label className="volume" key={String(game)}>
+          <div className="volume" key={String(game)}>
             <div className="line">
               <span>
                 {game ? <MonitorPlay /> : <Mic />}
-                {game ? '游戏音量' : '人声音量'}
+                {game ? '直播音量' : '人声音量'}
               </span>
               <b>{Math.round(v.level(id, game) * 100)}%</b>
+              <button
+                type="button"
+                aria-label={game ? '本地静音直播' : '本地静音人声'}
+                aria-pressed={v.locallyMuted(id, game)}
+                onClick={() => v.setLevel(id, game, Number(!v.locallyMuted(id, game)), true)}
+              >
+                {v.locallyMuted(id, game) ? '取消静音' : '静音'}
+              </button>
             </div>
             <input
               type="range"
               min="0"
               max="100"
-              value={v.level(id, game) * 100}
+              aria-label={game ? '直播音量' : '人声音量'}
+              value={Math.round(v.level(id, game) * 100)}
               onChange={(e) => v.setLevel(id, game, +e.target.value / 100)}
             />
-          </label>
+          </div>
         ))}
       {profile.owner && profile.roles?.canMove && id !== profile.user && (
         <RoleSettings key={id} session={session} member={id} />

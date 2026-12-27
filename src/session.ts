@@ -297,6 +297,7 @@ export class Session {
       notice,
       this.levels,
       this.api,
+      profile.user,
     )
     this.keys = new Hotkeys(
       () => (this.voiceId && !this.switching ? this.voice : undefined),
@@ -761,6 +762,7 @@ export class Session {
           this.notice,
           this.levels,
           this.api,
+          this.profile.user,
         )
       }
       if (!grant) return true

@@ -58,8 +58,10 @@ export class Voice {
     public refresh: () => void,
     public warn: (text: string) => void,
     private levels: Map<string, number>,
-    api?: API,
+    api: API,
+    listener: string,
   ) {
+    this.mixScope = 'squadhub.audio.' + JSON.stringify([api.base, listener])
     const r = this.room
     this.board = new Soundboard(r, warn, api)
     r.on(RoomEvent.ParticipantConnected, () => {
@@ -103,8 +105,8 @@ export class Voice {
           this.playback.set(pub.trackSid, el)
           el.autoplay = true
           el.hidden = true
-          document.body.append(el)
           this.mix()
+          document.body.append(el)
         }
         if (!this.needsTrack(pub, p)) pub.setSubscribed(false)
         else this.applyWatchQuality(pub)
@@ -202,11 +204,32 @@ export class Voice {
     this.mix()
     this.refresh()
   }
-  level(id: string, game = false) {
-    return this.levels.get(JSON.stringify([id, game])) ?? (game ? 0.65 : 1)
+  private readonly mixScope: string
+  private mixKey(id: string, game: boolean, muted: boolean) {
+    return this.mixScope + JSON.stringify([id, game, muted])
   }
-  setLevel(id: string, game: boolean, x: number) {
-    this.levels.set(JSON.stringify([id, game]), x)
+  private readMix(id: string, game: boolean, muted: boolean) {
+    const key = this.mixKey(id, game, muted)
+    if (!this.levels.has(key)) {
+      const raw = preference(key)
+      const x = raw ? Number(raw) : NaN
+      const fallback = muted ? 0 : game ? 0.65 : 1
+      this.levels.set(key, x >= 0 && x <= 1 ? x : fallback)
+    }
+    return this.levels.get(key)!
+  }
+  level(id: string, game = false) {
+    return this.readMix(id, game, false)
+  }
+  locallyMuted(id: string, game: boolean) {
+    return this.readMix(id, game, true) === 1
+  }
+  setLevel(id: string, game: boolean, x: number, mute = false) {
+    if (!Number.isFinite(x)) return
+    const key = this.mixKey(id, game, mute)
+    const value = Math.max(0, Math.min(1, x))
+    this.levels.set(key, value)
+    preference(key, String(value))
     this.mix()
     this.refresh()
   }
@@ -216,7 +239,7 @@ export class Voice {
         const el = this.playback.get(pub.trackSid)
         if (!el) return
         const game = pub.source === ScreenShareAudio
-        el.muted = this.deaf || (game && p.identity !== this.watching)
+        el.muted = this.deaf || this.locallyMuted(p.identity, game) || (game && p.identity !== this.watching)
         el.volume = this.level(p.identity, game)
       }),
     )
