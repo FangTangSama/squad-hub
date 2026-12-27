@@ -89,7 +89,7 @@ export class Screen {
     }
     return true
   }
-  start(sender: () => RTCRtpSender | undefined, refresh: () => void) {
+  start(sender: () => RTCRtpSender | undefined, refresh: () => void, adaptive = false) {
     if (this.stop.signal.aborted) return
     let prev: ReturnType<typeof readStats>
     let applied: RTCRtpSender | undefined
@@ -102,27 +102,30 @@ export class Screen {
         if (this.stop.signal.aborted) return
         const s = sample(prev, stats)
         prev = stats
-        const previous = this.quality.index
-        // After a resolution increase the encoder sends a keyframe and GCC
-        // probes again. Don't count those transient limits as a new collapse.
-        const probing = settling > 0 && s?.reason !== 'cpu' && (s?.available ?? 0) >= 500_000
-        settling = probing ? settling - 1 : 0
-        const changed = this.quality.observe(current === applied && !probing ? s : undefined)
-        const height = this.source.getSettings().height || this.targetSize.height
-        if (current && (changed || current !== applied || height !== lastHeight)) {
-          try {
-            if (!(await this.constrain(current, height))) throw Error('encoder unavailable')
-            applied = current
-            lastHeight = height
-            if (this.quality.index < previous) settling = 8
-          } catch {
-            // Renegotiation can invalidate the parameters. Retry on the next sample.
-            this.quality.index = previous
-            this.quality.reset()
-            applied = undefined
+        let probing = false
+        if (adaptive) {
+          const previous = this.quality.index
+          // After a resolution increase the encoder sends a keyframe and GCC
+          // probes again. Don't count those transient limits as a new collapse.
+          probing = settling > 0 && s?.reason !== 'cpu' && (s?.available ?? 0) >= 500_000
+          settling = probing ? settling - 1 : 0
+          const changed = this.quality.observe(current === applied && !probing ? s : undefined)
+          const height = this.source.getSettings().height || this.targetSize.height
+          if (current && (changed || current !== applied || height !== lastHeight)) {
+            try {
+              if (!(await this.constrain(current, height))) throw Error('encoder unavailable')
+              applied = current
+              lastHeight = height
+              if (this.quality.index < previous) settling = 8
+            } catch {
+              // Renegotiation can invalidate the parameters. Retry on the next sample.
+              this.quality.index = previous
+              this.quality.reset()
+              applied = undefined
+            }
           }
+          if (this.stop.signal.aborted) return
         }
-        if (this.stop.signal.aborted) return
         if (s && stats) {
           const encoder = stats.encoder ?? ''
           this.telemetry = {
@@ -130,7 +133,7 @@ export class Screen {
             height: stats.height || this.targetSize.height,
             fps: Math.round(s.fps),
             mbps: s.bitrate / 1e6,
-            reason: probing ? s.reason : this.quality.reason,
+            reason: !adaptive || probing ? s.reason : this.quality.reason,
             encoder,
             hardware: isHardwareEncoder(encoder),
           }

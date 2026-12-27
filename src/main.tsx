@@ -109,6 +109,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     [rate, setRate] = useState(25),
     [sound, setSound] = useState(true),
     [simulcast, setSimulcast] = useState(false),
+    [adaptive, setAdaptive] = useState(false),
     [codec, setCodec] = useState<StreamCodec>(storedCodec)
   const [to, setTo] = useState(others[0] ?? ''),
     [files, setFiles] = useState<Stored[]>([]),
@@ -824,6 +825,13 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             同时分享声音
           </label>
           <label className="check">
+            <input type="checkbox" checked={adaptive} onChange={(e) => setAdaptive(e.target.checked)} />
+            <span>
+              <Check />
+            </span>
+            上行或编码吃紧时自动降低帧率或分辨率，稳定后逐档恢复
+          </label>
+          <label className="check">
             <input type="checkbox" checked={simulcast} onChange={(e) => setSimulcast(e.target.checked)} />
             <span>
               <Check />
@@ -864,7 +872,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             onClick={() => {
               close()
               if (session.videoLimited) return notice('服务端繁忙，暂不新开视频')
-              void v.share(quality, sound, rate, pid, simulcast, codec).catch((e) => notice(message(e)))
+              void v.share(quality, sound, rate, pid, simulcast, codec, adaptive).catch((e) => notice(message(e)))
             }}
           >
             选择窗口

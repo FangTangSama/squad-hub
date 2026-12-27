@@ -331,6 +331,7 @@ export class Voice {
     pid = 0,
     lowLayerFallback = false,
     codec: StreamCodec = storedCodec(),
+    adaptive = false,
   ) {
     if (this.capturing || this.sharing || this.closed || this.listenOnly) return
     if (!navigator.mediaDevices?.getDisplayMedia)
@@ -400,6 +401,7 @@ export class Voice {
       screen.start(
         () => this.room.localParticipant.getTrackPublication(ScreenShare)?.videoTrack?.sender,
         this.refresh,
+        adaptive,
       )
       if (pid && withSound && video.readyState === 'live') {
         await this.switchShareAudio(pid)

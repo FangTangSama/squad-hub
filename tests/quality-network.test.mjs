@@ -183,6 +183,7 @@ test(
       stream.start(
         () => sender,
         () => {},
+        true,
       )
       let bytes = 0
       window.measure = async () => {
