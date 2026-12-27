@@ -59,6 +59,7 @@ export function formatDuration(seconds?: number) {
 
 export async function captureVideoPoster(
   file: File,
+  signal: AbortSignal,
 ): Promise<{ poster?: Blob; duration?: number }> {
   if (!isVideoFile(file)) return {}
   const url = URL.createObjectURL(file)
@@ -67,9 +68,17 @@ export async function captureVideoPoster(
   video.playsInline = true
   video.preload = 'metadata'
   video.src = url
+  let timer: number | undefined
+  let abort!: () => void
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  const wait = <T,>(operation: Promise<T>) => Promise.race([operation, cancelled])
   try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(new Error('timeout')), 4000)
+    signal.throwIfAborted()
+    await wait(new Promise<void>((resolve, reject) => {
+      timer = window.setTimeout(() => reject(new Error('timeout')), 4000)
       const done = (ok: boolean) => {
         clearTimeout(timer)
         video.onloadedmetadata = null
@@ -79,7 +88,7 @@ export async function captureVideoPoster(
       }
       video.onloadedmetadata = () => done(true)
       video.onerror = () => done(false)
-    })
+    }))
     const duration =
       Number.isFinite(video.duration) && video.duration > 0
         ? Math.min(86400, Math.round(video.duration))
@@ -89,8 +98,8 @@ export async function captureVideoPoster(
         ? Math.min(0.4, video.duration * 0.1)
         : 0
     if (video.readyState < 2 || targetTime > 0) {
-      await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(resolve, 2500)
+      await wait(new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, 2500)
         const finish = () => {
           clearTimeout(timer)
           video.onseeked = null
@@ -106,7 +115,7 @@ export async function captureVideoPoster(
         } catch {
           finish()
         }
-      })
+      }))
     }
     if (!video.videoWidth || !video.videoHeight) return { duration }
     const scale = Math.min(1, 640 / video.videoWidth)
@@ -119,7 +128,7 @@ export async function captureVideoPoster(
     if (!ctx) return { duration }
     ctx.drawImage(video, 0, 0, width, height)
     const toBlob = (quality: number) =>
-      new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality))
+      wait(new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality)))
     let poster = await toBlob(0.82)
     if (poster && poster.size > 200 * 1024) poster = await toBlob(0.64)
     if (poster && poster.size > 240 * 1024) poster = null
@@ -127,6 +136,9 @@ export async function captureVideoPoster(
   } catch {
     return {}
   } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+    video.onloadedmetadata = video.onloadeddata = video.onseeked = video.onerror = null
     video.pause()
     video.removeAttribute('src')
     video.load()

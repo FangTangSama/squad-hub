@@ -21,7 +21,6 @@ import {
   ChatMedia,
   Preview,
   captureVideoPoster,
-  isVideoFile,
   mediaAccept,
   mediaError,
   type Attachment,
@@ -189,17 +188,25 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
     edit(undefined)
     quote(undefined)
   }
-  async function action(tail: string, method: string, body?: unknown) {
-    if (busy) return false
+  async function action(tail: string, method: string, body?: object, attachment?: File) {
+    if (busy || session.closed || session.uploads.has(c.id)) return false
     working(true)
     fail('')
     try {
-      if (body instanceof FormData) {
+      if (attachment) {
         const controller = new AbortController()
         session.uploads.set(c.id, controller)
         try {
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)])
-          const response = await api.request('/api/channels' + path + '/media', 'POST', {}, body, signal)
+          // Claim the upload before decoding. Repeated Enter and channel switches
+          // must not start another upload while the video poster is being made.
+          const { poster, duration } = await captureVideoPoster(attachment, signal)
+          signal.throwIfAborted()
+          const form = new FormData()
+          form.append('message', JSON.stringify({ ...body, duration }))
+          form.append('file', attachment)
+          if (poster) form.append('poster', poster, 'poster.jpg')
+          const response = await api.request('/api/channels' + path + '/media', 'POST', {}, form, signal)
           await response.json()
         } catch (e) {
           if (controller.signal.aborted) throw Error('上传已取消')
@@ -222,35 +229,21 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
   async function submit() {
     if (!canSend) return
     setCaret(-1)
-    let duration: number | undefined
-    let poster: Blob | undefined
-    if (file && isVideoFile(file)) {
-      const captured = await captureVideoPoster(file)
-      poster = captured.poster
-      duration = captured.duration
-    }
-    const body = { text, reply: reply?.id, ...(duration ? { duration } : {}) }
-    const form = new FormData()
-    if (file) {
-      form.append('message', JSON.stringify(body))
-      form.append('file', file)
-      if (poster) form.append('poster', poster, 'poster.jpg')
-    }
     if (c.direct && !editing && !file && !before) {
       showOutgoing({ text: text.trim(), after: data?.messages.at(-1)?.id ?? 0 })
       requestAnimationFrame(followLatest)
     }
     const ok = editing
       ? await action('/' + editing.id, 'PATCH', { text })
-      : await action('', 'POST', file ? form : body)
+      : await action('', 'POST', { text, reply: reply?.id }, file)
     showOutgoing(undefined)
     if (ok) {
       if (!editing) {
         if (pages.length) navigate([])
         follow.current = true
         setBottom(true)
-        session.drafts.delete(c.id)
-        session.mediaDrafts.delete(c.id)
+        if (session.drafts.get(c.id) === text) session.drafts.delete(c.id)
+        if (session.mediaDrafts.get(c.id) === file) session.mediaDrafts.delete(c.id)
         ready(undefined)
       }
       cancel()

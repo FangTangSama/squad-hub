@@ -58,7 +58,7 @@ test('private channel chat media and history', { skip: !hub || !lk, timeout: 120
   await owner.locator('.memberRole').getByText('Luna').click()
   await button(owner, '创建频道').click()
   await button(owner, open).click()
-  await sendMedia(owner, channel)
+  await sendMedia(owner, channel, true)
   await button(peer, open).locator('.mentionBadge').waitFor()
   await button(peer, open).click()
   await peer.locator('.mentionNotice').click()

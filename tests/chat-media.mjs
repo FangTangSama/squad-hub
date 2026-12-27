@@ -59,7 +59,7 @@ async function clip(page) {
   return Buffer.from(bytes)
 }
 
-export async function sendMedia(p, channel) {
+export async function sendMedia(p, channel, checkCancel = false) {
   const composer = p.getByRole('textbox', { name: '输入消息' })
   const picker = p.locator('.compose input[type=file]')
   const send = button(p, '发送消息')
@@ -96,7 +96,39 @@ export async function sendMedia(p, channel) {
   await p.locator('.chatMedia img[alt="动图.gif"]').waitFor()
   await picker.setInputFiles({ name: '录像.webm', mimeType: 'video/webm', buffer: await clip(p) })
   await p.locator('.mediaDraft video').waitFor()
-  await send.click()
+  if (checkCancel) {
+    // Pause only JPEG poster encoding, leaving the actual preview and upload intact.
+    await p.evaluate(() => {
+      const encode = HTMLCanvasElement.prototype.toBlob
+      HTMLCanvasElement.prototype.toBlob = function (...args) {
+        if (args[1] !== 'image/jpeg') return encode.apply(this, args)
+        HTMLCanvasElement.prototype.toBlob = encode
+        window.releasePoster = () => encode.apply(this, args)
+      }
+    })
+    let uploads = 0
+    const observe = req => {
+      if (req.method() === 'POST' && req.url().endsWith('/messages/media')) uploads++
+    }
+    p.on('request', observe)
+    try {
+      await composer.fill('视频草稿')
+      await send.click()
+      await p.waitForFunction(() => !!window.releasePoster)
+      assert.ok(await send.isDisabled())
+      await composer.press('Enter')
+      await button(p, '取消上传').click()
+      await p.getByText('上传已取消', { exact: false }).waitFor()
+      await p.evaluate(() => window.releasePoster())
+      assert.equal(await composer.inputValue(), '视频草稿')
+      assert.equal(uploads, 0)
+      await send.click()
+      await p.locator('.playChatVideo').waitFor()
+      assert.equal(uploads, 1)
+    } finally {
+      p.off('request', observe)
+    }
+  } else await send.click()
   await p.locator('.playChatVideo').waitFor()
   assert.equal(await p.locator('.post').count(), before + 3)
   console.log('PNG paste preview, cancel, per-channel drafts, link, GIF and video sent')
