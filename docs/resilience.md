@@ -151,3 +151,26 @@ node --test --test-concurrency=1 tests/avatars.mjs tests/nicknames.mjs tests/gam
 ### 停点与回滚
 
 本地交付后等待真人授权验收。先在 Windows 上用耳机和外放分别对比基础与 AI，轻声起音、句尾、键盘、双讲及回声；再热插拔 USB/蓝牙，切房和断线重连，双人确认静音无声、声音板与直播音量互不干扰，测量游戏帧时间和通话延迟。WebView2 实际采集与 WASM 运行、真实跨区、Mac 实机和签名升级均未验证。无需改动服务数据即可先点声音页恢复默认，队友本机音量单独重设。完整回滚时退出 QA 并改用保留的 release/QA-45633dc 配套客户端和 Hub。代码回溯可从 6b86434 另建工作树，不覆盖现有修改。
+
+
+## 聊天工具 · QA-1ac6d37
+
+工作树 C:\Users\sunru\Documents\ChatGPT\squad_resilience_080，分支 dev/resilience-080，从 1b5b13f 继续。eaa7285 搜索接口，271d5a5 搜索与引用定位，96b800d 表情复验和计费，1ac6d37 本机收藏和应用构建，5ffc78a 补充验收。原始 master 64cc889 仍仅 M src/screen.ts，SHA256 F86742C6BBA3B39431FB208551DB639680BC81853BDBC6BD7FC74853204DFCD1。未改语音、直播、用户数据或生产环境。
+
+- 搜索当前文字频道或双人私聊。POST /api/channels/{channel}/messages/search 以请求体传查询词，每页重新认证并检查会话权限。复用 SQLite by_channel 索引，参数化 instr 和 lower，中文按字面匹配，ASCII 忽略大小写。1 至 80 字符，最多 20 命中，检查 500 条候选加一条探测下一页。稀疏结果可继续向前搜。只搜消息正文及附件配文，不索引附件内容。不另存历史副本。旧 Hub 不提供搜索接口。
+- 原有 reply ID、同会话事务校验、动态预览、提醒和未读逻辑保留。搜索结果和引用可跳到目标消息并高亮，历史页复用 before=id+1。原文删除后不保留引用副本，附件过期仍沿用原消息的附件标识。
+- 收藏使用本机 IndexedDB，按服务地址和当前账号隔离，每组最多 48 张，清理站点数据会丢失。仅处理用户在表情入口选取的静态 PNG、JPEG、WebP。输入 8 MiB、1200 万像素、单边 8192 上限，拒绝 GIF 和检测到的动画。客户端保留透明度，依次尝试 320、256、192、160 像素长边，超过 160 KiB 不发送。选用 PNG 以便离线 Go 标准库完整解码校验。新 Hub 针对 sticker 标记复查真实 PNG、动画块、尺寸、字节及权限，普通聊天图片的既有限额不变。
+- 每次发送均按实际压缩字节计入现有 10 GB 滚动缓存。chat_media.object UNIQUE 且删除和淘汰都会清理独占文件，直接复用会误删。此版未做跨消息去重。后续若实施，先设计会话内引用表、事务计数、回收和旧版兼容迁移，禁止跨会话探测。删除本地收藏不会撤回消息。
+
+### 实际验收
+
+仅回环、临时数据和合成图片，日志在独立工作树 .tools 下。沿用上节离线工具链与隔离 QA 标识，Windows 调试版未签名。release/QA-1ac6d37 下 windows/squadhub.exe 与同目录 DLL、server/hub.exe、server/hub-darwin-arm64、RNNoise-LICENSE.txt 已逐项复核 SHA256SUMS。
+
+1. npm.cmd run build → tsc 和 Vite 通过，大块警告仍在。server 下 go build -o ../.tools/hub11.exe .，GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o ../.tools/hub11-darwin-arm64 . 和 src-tauri 下 cargo build --locked --offline -j 1 均 exit=0。build11.log、go11.log、mac11.log、desktop11.log。
+2. server 下 go test -p 1 -parallel 1 -count=1 -v -run 'Test(Search|Sparse|Direct|Chat|ChannelMessages|Sticker|UnifiedMediaCache|MediaCache|OversizedUpload|Mention)' . → 12 PASS，ok squadhub 2.333s，chat-go11.log。go test -run '^TestChannelMentions$' . → ok squadhub 0.171s，mention11.log。覆盖撤权、房主私聊隔离、跨会话引用拒绝、附件预览、删除、稀疏分页、超限及无效图片、重复发送双份计费、单条删除不伤另一条、缩小临时配额后按原策略滚动和迁移。
+3. 指定 HUB_BIN、SQUAD_DESKTOP_BIN 为包内 Windows 程序绝对路径，LIVEKIT_BIN 为 ../squad_dc/.tools/lkwin/livekit-server.exe 绝对路径。node --test tests/chat-tools.mjs → chat-package11.log，pass 1 fail 0 skipped 0，9067.6322 ms。Chrome 回环 17489，56 条中文消息第三页定位、引用跳转、原文删除、私聊搜索与第三人 404。合成 PNG 1227786 字节 → 100001 字节，192×144，透明像素 alpha=0。JPEG/WebP 导入、GIF 和超尺寸拒绝、刷新恢复、改名、发送前零上传、503 重试、删除收藏后另一临时账号仍可下载。
+4. ./tests/native-smoke.ps1 -ChatOnly → native11.log，Native isolated login and muted join passed，Native Chinese search passed，Native local sticker picker passed，退出码 0。Windows WebView2 实际入房、发合成文字、搜索定位、开关面板；未操作系统选图器。测试 Hub、LiveKit 与客户端已退出。
+
+### 停点和回滚
+
+未验证 Mac 实机、真实旧客户端组合、生产规模库性能、签名升级或用户真实图片。后续可先在隔离环境测 Windows 原生选图与历史版本互通。回滚时退出 QA，改用保留的 release/QA-57a9e63 配套程序，无数据库迁移，不清理浏览器数据。代码可从 1b5b13f 另建工作树，勿覆盖现有工作。
