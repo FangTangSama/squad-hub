@@ -58,7 +58,13 @@ try {
   $client = Start-SquadTestClient
   [void](Find-SquadControl Button '开麦*')
   'Native restart and muted rejoin passed'
-  (Find-SquadControl Button '共享画面*').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  # The recovered WebView may still replace the footer after the first accessible frame.
+  Start-Sleep -Milliseconds 1200
+  $share = Find-SquadControl Button '共享画面*'
+  if (!$share.Current.IsEnabled) { throw 'Share button unavailable after rejoin' }
+  $share.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  [void](Find-SquadControl Button '选择窗口*')
+  'Native share dialog reopened'
   $restored = (Find-SquadControl CheckBox '*为弱网观众增加省流层*').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
   if ($restored.Current.ToggleState -ne 'Off') { throw 'Lost manual layer choice on restart' }
   'Native manual viewer layer preference restored'
