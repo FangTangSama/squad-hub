@@ -52,11 +52,14 @@ test(
       navigator.mediaDevices.getUserMedia = async (options) => {
         if (!options.audio) throw Error('video not allowed')
         window.inputs.push(options.audio)
-        return gum(options)
+        const stream = await gum(options)
+        window.raw = stream.getAudioTracks()[0]
+        return stream
       }
       const create = AudioContext.prototype.createMediaStreamDestination
       AudioContext.prototype.createMediaStreamDestination = function () {
         const dest = create.call(this)
+        window.rate = this.sampleRate
         window.outputs.push(dest.stream.getAudioTracks()[0])
         return dest
       }
@@ -89,6 +92,38 @@ test(
     ])
     console.log('AEC / NS / live processor', flags)
     assert.deepEqual(flags, [true, true, true])
+    const ai = p.getByRole('switch', { name: '本地 AI 降噪' })
+    assert.equal(await ai.getAttribute('aria-checked'), 'false')
+    p.on('response', (r) => {
+      if (r.url().includes('rnnoise.wasm')) console.log('wasm', r.status())
+    })
+    await p.route('**/third-party/rnnoise.wasm', (r) => r.fulfill({ status: 200, body: 'invalid' }), {
+      times: 1,
+    })
+    await ai.click()
+    await p
+      .getByText(/已回退到基础降噪/)
+      .first()
+      .waitFor()
+    assert.equal(await p.evaluate(() => window.raw.getSettings().noiseSuppression), true)
+    await ai.click()
+    await ai.click()
+    await p
+      .getByText(/RNNoise 正在|已回退/)
+      .first()
+      .waitFor()
+    console.log(
+      'mode',
+      await p.locator('.micControls small[role=status]').innerText(),
+      await p.evaluate(() => [
+        window.rate,
+        window.raw.getSettings().noiseSuppression,
+        window.raw.getSettings().echoCancellation,
+      ]),
+    )
+    await p.getByText(/RNNoise 正在/).waitFor()
+    assert.equal(await p.evaluate(() => window.raw.getSettings().noiseSuppression), false)
+    assert.equal(await p.evaluate(() => window.raw.getSettings().echoCancellation), true)
     await p.keyboard.press('Escape')
     await button(p, '静音').click()
     await button(p, '开麦').waitFor()
@@ -97,10 +132,20 @@ test(
     await button(p, '静音').waitFor()
     await settings()
     assert.equal(await gain.inputValue(), '125')
+    await p.getByText(/RNNoise 正在/).waitFor()
+    await p.reload()
+    await button(p, '开麦').waitFor()
+    assert.equal(await p.evaluate(() => window.inputs.length), 0)
+    await button(p, '开麦').click()
+    await button(p, '静音').waitFor()
+    await settings()
+    await p.getByText(/RNNoise 正在/).waitFor()
+    assert.ok(await p.evaluate(() => window.outputs.some((t) => t.enabled && t.readyState === 'live')))
+    await ai.click()
+    await p.waitForFunction(() => window.raw.getSettings().noiseSuppression === true)
     await button(p, '恢复默认').click()
     await p.waitForFunction(() => window.outputs.every((t) => t.readyState === 'ended'))
     await p.evaluate(() => {
-      const worklet = AudioContext.prototype.createMediaStreamDestination
       AudioContext.prototype.createMediaStreamDestination = function () {
         throw Error('synthetic device error')
       }

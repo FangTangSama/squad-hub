@@ -64,7 +64,7 @@ function Meter({ v }: { v: Voice }) {
         aria-label="输入电平"
         aria-valuemin={-80}
         aria-valuemax={0}
-        aria-valuenow={db}
+        aria-valuenow={Math.min(0, db)}
       >
         <i style={{ width: (80 + db) * 1.25 + '%' }} />
         {v.input.settings.gate && <b style={{ left: (80 + v.input.settings.threshold) * 1.25 + '%' }} />}
@@ -74,12 +74,15 @@ function Meter({ v }: { v: Voice }) {
 }
 
 export function MicControls({ v }: { v: Voice }) {
-  const { gain, gate, threshold } = v.input.settings
+  const { gain, gate, threshold, ai } = v.input.settings
   return (
     <section className="micControls">
       <div className="line">
         <strong>麦克风</strong>
-        <button type="button" onClick={() => v.changeInput({ gain: 100, threshold: -42, gate: false })}>
+        <button
+          type="button"
+          onClick={() => v.changeInput({ gain: 100, threshold: -42, gate: false, ai: false })}
+        >
           恢复默认
         </button>
       </div>
@@ -89,7 +92,7 @@ export function MicControls({ v }: { v: Voice }) {
         <input
           type="range"
           aria-label="麦克风增益"
-          min="0"
+          min="10"
           max="200"
           value={gain}
           onChange={(e) => v.changeInput({ gain: +e.target.value })}
@@ -122,7 +125,29 @@ export function MicControls({ v }: { v: Voice }) {
           </span>
         </label>
       )}
-      <small>手动静音始终优先。开麦后观察电平，门限设在环境声和说话声之间。保留回声消除和基础降噪。</small>
+      <small>手动静音始终优先。开麦后观察电平，门限设在环境声和说话声之间。</small>
+      <button
+        type="button"
+        className="line"
+        role="switch"
+        aria-label="本地 AI 降噪"
+        aria-checked={ai}
+        onClick={() => v.changeInput({ ai: !ai })}
+      >
+        本地 AI 降噪 <b>{ai ? '已开启' : '已关闭'}</b>
+      </button>
+      <small role="status">
+        {!ai
+          ? '使用系统基础降噪和回声消除。'
+          : v.input.failed
+            ? '已回退到基础降噪。'
+            : {
+                basic: '开麦后尝试启用 RNNoise',
+                loading: '正在加载本机模型…',
+                active: 'RNNoise 正在本机处理 · 保留回声消除',
+                fallback: '当前设备或模型不可用，已回退到基础降噪。',
+              }[v.input.aiStatus]}
+      </small>
       {v.input.failed && <p role="alert">处理不可用，当前使用基础麦克风，门限与增益未生效。</p>}
     </section>
   )

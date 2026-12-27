@@ -64,7 +64,7 @@ export class Voice {
     listener: string,
   ) {
     this.mixScope = 'squadhub.audio.' + JSON.stringify([api.base, listener])
-    this.input = new MicProcessor(this.mixScope + '.input', () => this.fallbackMic())
+    this.input = new MicProcessor(this.mixScope + '.input', () => this.fallbackMic(), refresh)
     const r = this.room
     this.board = new Soundboard(r, warn, api)
     r.on(RoomEvent.ParticipantConnected, () => {
@@ -87,6 +87,9 @@ export class Voice {
           pub.track?.stop()
           return
         }
+        if (pub.source === Microphone && this.wanted && this.input.needed &&
+            pub.track instanceof LocalAudioTrack && !pub.track.getProcessor() && !this.input.failed)
+          this.changeInput({})
         if ((pub.source === ScreenShare || pub.source === Camera) && !this.closed) chimes.play('share')
         refresh()
       })
@@ -270,7 +273,11 @@ export class Voice {
     this.micQueue = this.micQueue.then(async () => {
       if (this.closed) return
       const track = this.micTrack
-      if (track?.getProcessor() === this.input) await track.stopProcessor()
+      if (track?.getProcessor() === this.input) {
+        if (!this.wanted) await track.mute()
+        await this.input.basic(track)
+        await track.stopProcessor()
+      }
       this.input.failed = true
       this.warn('音频处理不可用，已回到基础麦克风')
       this.refresh()
@@ -291,7 +298,12 @@ export class Voice {
   mic(on: boolean) {
     if (this.closed || this.listenOnly) return
     this.wanted = on
-    if (!on) this.input.allow(false)
+    if (!on) {
+      this.input.allow(false)
+      // A pending model load must never postpone the user's mute.
+      const track = this.micTrack
+      if (track && !track.isMuted) void track.mute().catch(() => track.stop())
+    }
     const quiet = this.ptt
     this.micQueue = this.micQueue
       .then(async () => {
