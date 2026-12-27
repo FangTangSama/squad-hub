@@ -6,6 +6,7 @@ export type StreamTelemetry = {
   height: number
   fps: number
   mbps: number
+  lowOnly: boolean
   reason: Limit
   encoder: string
   hardware: boolean | null
@@ -43,13 +44,12 @@ export class Screen {
       height: 0,
       fps: 0,
       mbps: 0,
+      lowOnly: false,
       reason: 'none',
       encoder: '',
       hardware: null,
     }
-    // Pass the raw native DXGI capture track directly to WebRTC without routing
-    // frames through JS MediaStreamTrackProcessor/Generator, preserving zero-copy
-    // GPU capture -> hardware encoding.
+    // Keep the native track. WebRTC decides whether a hardware path is available.
     this.track = source
     this.track.contentHint = 'motion'
     source.addEventListener('ended', ended, { signal: this.stop.signal })
@@ -62,7 +62,7 @@ export class Screen {
     const tick = async () => {
       const current = sender()
       try {
-        const stats = current && readStats(await current.getStats())
+        const stats = current && readStats(await current.getStats(), prev)
         if (this.stop.signal.aborted) return
         const s = sample(prev, stats)
         prev = stats
@@ -74,6 +74,7 @@ export class Screen {
             height: stats.height || 0,
             fps: Math.round(s.fps),
             mbps: s.bitrate / 1e6,
+            lowOnly: stats.lowOnly,
             reason: s.reason,
             encoder,
             hardware: isHardwareEncoder(encoder),

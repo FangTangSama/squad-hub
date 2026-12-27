@@ -72,11 +72,18 @@ export function dimensions(width: number, height: number, target: number, prefer
   return { width: rounded, height: target }
 }
 
-export function readStats(report: RTCStatsReport) {
+// Compare only adjacent samples from the same sender. Chrome may retain
+// the last frame dimensions for seconds after suspending a simulcast layer.
+type FrameHistory = { timestamp: number; counts: Map<string, number> }
+export function readStats(report: RTCStatsReport, previous?: FrameHistory) {
+  const counts = new Map<string, number>()
+  const video: RTCOutboundRtpStreamStats[] = []
   let out: RTCOutboundRtpStreamStats | undefined
   let fallback: RTCIceCandidatePairStats | undefined
   report.forEach((row) => {
     if (row.type === 'outbound-rtp' && row.kind === 'video' && row.active !== false) {
+      video.push(row)
+      if (row.framesEncoded != null) counts.set(row.id, row.framesEncoded)
       const prevH = out?.frameHeight ?? 0
       const nextH = row.frameHeight ?? 0
       const prevB = out?.bytesSent ?? 0
@@ -86,10 +93,27 @@ export function readStats(report: RTCStatsReport) {
     if (row.type === 'candidate-pair' && row.nominated && row.state === 'succeeded') fallback = row
   })
   if (!out) return
+  let lowOnly = false
+  if (previous && video.length === 2 && out.timestamp - previous.timestamp >= 500 &&
+      out.timestamp - previous.timestamp <= 2000) {
+    const progress = (r: RTCOutboundRtpStreamStats) =>
+      (r.framesEncoded ?? NaN) - (previous.counts.get(r.id) ?? NaN)
+    const moving = video.find(row => progress(row) > 0 && row.frameHeight)
+    const paused = video.find(row => progress(row) === 0 && row.qualityLimitationReason === 'bandwidth')
+    if (moving && paused && (!paused.frameHeight || paused.frameHeight > moving.frameHeight!)) {
+      // Without dimensions only identify the small layer by its LiveKit RID.
+      if (paused.frameHeight || (moving.rid === 'q' && (paused.rid === 'h' || paused.rid === 'f'))) {
+        out = moving
+        lowOnly = true
+      }
+    }
+  }
   const transport = out.transportId && report.get(out.transportId)
   const pair = report.get(transport?.selectedCandidatePairId) ?? fallback
   const source = report.get(out.mediaSourceId ?? '')
   return {
+    counts,
+    lowOnly,
     id: out.id,
     timestamp: out.timestamp,
     bytes: out.bytesSent,
@@ -100,7 +124,7 @@ export function readStats(report: RTCStatsReport) {
     encoder: (out as RTCOutboundRtpStreamStats & { encoderImplementation?: string }).encoderImplementation,
     sourceFps: source?.framesPerSecond as number | undefined,
     available: pair?.availableOutgoingBitrate as number | undefined,
-    reason: out.qualityLimitationReason ?? 'none',
+    reason: lowOnly ? 'bandwidth' as const : out.qualityLimitationReason ?? 'none',
   }
 }
 

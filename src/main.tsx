@@ -520,7 +520,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               <strong>
                 {
                   {
-                    bandwidth: '上行带宽受限',
+                    bandwidth: streamTelemetry.lowOnly ? '上行受限，当前仅省流层有新帧' : '上行带宽受限',
                     cpu: '编码负载偏高',
                     other: '编码受限',
                     none: '',

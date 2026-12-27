@@ -132,3 +132,23 @@ test('missing samples, RTP counter resets and real primary simulcast stats', () 
   assert.equal(multi?.width, 2304)
   assert.equal(multi?.height, 1440)
 })
+
+test('simulcast ignores stale high dimensions during congestion and detects recovery', () => {
+  const tick = (time, h, q, height, prev, reason = 'bandwidth') =>
+    readStats(new Map([['h', h, height], ['q', q, 360]].map(([id, framesEncoded, frameHeight]) =>
+      [id, { id, rid: id, kind: 'video', type: 'outbound-rtp', timestamp: time, framesEncoded,
+        frameHeight, qualityLimitationReason: reason, bytesSent: framesEncoded * 1000 }])), prev)
+  const first = tick(0, 176, 102, 720)
+  const stalled = tick(1000, 176, 115, 720, first)
+  assert.equal(stalled.lowOnly, true)
+  assert.equal(stalled.height, 360)
+  const absent = tick(2000, 176, 129, undefined, stalled)
+  assert.equal(absent.lowOnly, true)
+  assert.equal(sample(stalled, absent).fps, 14)
+  const back = tick(3000, 192, 143, 720, absent)
+  assert.equal(back.lowOnly, false)
+  assert.equal(back.height, 720)
+  assert.equal(tick(1000, 176, 115, 720, first, 'none').lowOnly, false)
+  assert.equal(tick(1000, 176, 102, 720, first).lowOnly, false)
+  assert.equal(tick(4000, 176, 115, 720, first).lowOnly, false)
+})
