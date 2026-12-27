@@ -1,0 +1,67 @@
+﻿# Local UI Automation fallback for WebView2 installations without a CDP endpoint.
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+if (Get-Process squadhub,livekit-server -ErrorAction SilentlyContinue) { throw 'Close conflicting test processes first' }
+$dir = New-Item -ItemType Directory -Path (Join-Path $PWD ('.tools\native-' + [Guid]::NewGuid()))
+$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir 'profile'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--mute-audio --force-renderer-accessibility --disable-background-networking --use-fake-device-for-media-stream'
+$bin = (Resolve-Path $env:SQUAD_DESKTOP_BIN).Path
+$init = Start-Process $env:HUB_BIN -ArgumentList ('-data "' + $dir.FullName + '" -init Orion,Luna,Sol') -WindowStyle Hidden -Wait -PassThru
+if ($init.ExitCode) { throw 'Hub initialization failed' }
+$key = (Get-Content (Join-Path $dir 'hub.json') -Raw | ConvertFrom-Json).Members.Orion
+function Find-SquadControl($kind, $label) {
+  for ($i = 0; $i -lt 32; $i++) {
+    Start-Sleep -Milliseconds 350
+    $client.Refresh()
+    if ($client.HasExited) { throw 'Client exited' }
+    if (!$client.MainWindowHandle.ToInt64()) { continue }
+    $window = [Windows.Automation.AutomationElement]::FromHandle($client.MainWindowHandle)
+    $elements = $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+    foreach ($el in $elements) {
+      if ($el.Current.ControlType.ProgrammaticName -eq "ControlType.$kind" -and $el.Current.Name -like $label) { return $el }
+    }
+  }
+  throw "Missing $kind $label"
+}
+function Start-SquadTestClient {
+  Start-Process $bin -PassThru
+}
+function Close-SquadTestClient {
+  if ($client -and !$client.HasExited) {
+    [void]$client.CloseMainWindow()
+    if (!$client.WaitForExit(6000)) { throw 'Client still running' }
+  }
+}
+try {
+  $lk = Start-Process $env:LIVEKIT_BIN -ArgumentList ('--config "' + (Join-Path $dir 'livekit.yaml') + '"') -WindowStyle Hidden -PassThru
+  $hub = Start-Process $env:HUB_BIN -ArgumentList ('-data "' + $dir.FullName + '" -listen 127.0.0.1:17484') -WindowStyle Hidden -PassThru
+  Start-Sleep -Seconds 2
+  if ($lk.HasExited -or $hub.HasExited) { throw 'Test ports unavailable' }
+  $client = Start-SquadTestClient
+  $address = (Find-SquadControl Edit '服务器地址').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+  if ($address.Current.Value) { throw 'Expected empty server' }
+  $address.SetValue('http://127.0.0.1:17484')
+  $password = (Find-SquadControl Edit '个人密钥*').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+  $password.SetValue($key)
+  (Find-SquadControl Button '加入小队').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  [void](Find-SquadControl Button '开麦*')
+  'Native isolated login and muted join passed'
+  (Find-SquadControl Button '共享画面*').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $adaptive = (Find-SquadControl CheckBox '*上行或编码*').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+  if ($adaptive.Current.ToggleState -ne 'Off') { throw 'Expected fixed capture' }
+  $adaptive.Toggle()
+  Start-Sleep -Milliseconds 500
+  if ($adaptive.Current.ToggleState -ne 'On') { throw 'Cannot enable adaptation' }
+  'Native default and adaptive toggle passed'
+  Close-SquadTestClient
+  Start-Sleep -Seconds 2
+  $client = Start-SquadTestClient
+  [void](Find-SquadControl Button '开麦*')
+  'Native restart and muted rejoin passed'
+} finally {
+  try { Close-SquadTestClient } finally {
+    foreach ($child in @($hub,$lk)) {
+      if ($child -and !$child.HasExited) { $child.Kill() }
+    }
+  }
+}

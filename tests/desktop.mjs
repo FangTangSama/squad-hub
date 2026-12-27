@@ -8,10 +8,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 import { sendMedia, readMedia } from './chat-media.mjs'
 
-const app = resolve('src-tauri/target/release/squadhub.exe')
+const app = resolve(process.env.SQUAD_DESKTOP_BIN || 'src-tauri/target/release/squadhub.exe')
 const { LIVEKIT_BIN: lk, HUB_BIN: hub } = process.env
 if (process.platform !== 'win32' || !lk || !hub || !existsSync(app))
-  throw Error('Requires Windows, the release client, HUB_BIN and LIVEKIT_BIN')
+  throw Error('Requires Windows, a built client, HUB_BIN and LIVEKIT_BIN')
 const dir = mkdtempSync(resolve('.tools', 'desktop-'))
 const data = join(dir, 'profile')
 const args = ['-data', dir]
