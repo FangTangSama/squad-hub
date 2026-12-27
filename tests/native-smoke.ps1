@@ -1,4 +1,5 @@
 ﻿# Local UI Automation fallback for WebView2 installations without a CDP endpoint.
+param([switch]$AudioOnly)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 if (Get-Process squadhub,livekit-server -ErrorAction SilentlyContinue) { throw 'Close conflicting test processes first' }
@@ -18,7 +19,7 @@ function Find-SquadControl($kind, $label) {
     $window = [Windows.Automation.AutomationElement]::FromHandle($client.MainWindowHandle)
     $elements = $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
     foreach ($el in $elements) {
-      if ($el.Current.ControlType.ProgrammaticName -eq "ControlType.$kind" -and $el.Current.Name -like $label) { return $el }
+      if (($kind -eq "Switch" -or $el.Current.ControlType.ProgrammaticName -eq "ControlType.$kind") -and $el.Current.Name -like $label) { return $el }
     }
   }
   throw "Missing $kind $label"
@@ -46,6 +47,36 @@ try {
   (Find-SquadControl Button '加入小队').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   [void](Find-SquadControl Button '开麦*')
   'Native isolated login and muted join passed'
+  if ($AudioOnly) {
+    foreach ($pass in 0,1) {
+      if ($pass) {
+        Close-SquadTestClient
+        Start-Sleep -Seconds 2
+        $client = Start-SquadTestClient
+        [void](Find-SquadControl Button '开麦*')
+      }
+      Start-Sleep -Milliseconds 1200
+      (Find-SquadControl Button '声音设置').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+      $gain = (Find-SquadControl Slider '麦克风增益').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+      if ($gain.Current.Value -ne 100) { throw 'Unexpected gain' }
+      foreach ($label in '语音激活','本地 AI 降噪') {
+        $control = Find-SquadControl Switch $label
+        $control.Current.ControlType.ProgrammaticName
+        $toggle = $control.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if (!$pass) {
+          if ($toggle.Current.ToggleState -ne 'Off') { throw "Expected default off for $label" }
+          $toggle.Toggle()
+          Start-Sleep -Milliseconds 400
+        }
+        if ($toggle.Current.ToggleState -ne 'On') { throw "Expected enabled $label" }
+      }
+      $threshold = (Find-SquadControl Slider '激活门限').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+      if ($threshold.Current.Value -ne -42) { throw 'Unexpected threshold' }
+      [void](Find-SquadControl Text '*开麦后尝试启用 RNNoise*')
+      "Native muted audio settings pass $pass"
+    }
+    return
+  }
   (Find-SquadControl Button '共享画面*').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   $layer = (Find-SquadControl CheckBox '*为弱网观众增加省流层*').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
   if ($layer.Current.ToggleState -ne 'On') { throw 'Expected per-viewer layer by default' }
