@@ -25,7 +25,7 @@ import {
   mediaError,
   type Attachment,
 } from './chatMedia'
-import { mediaCacheFolder } from './mediaCache'
+import { mediaCacheFolder } from './mediaKeys'
 import type { Session, Channel } from './session'
 import { message } from './files'
 
@@ -411,7 +411,9 @@ export function Chat({ session, channel: c }: { session: Session; channel: Chann
                       resize={followLatest}
                       allowSave={!!c.direct}
                       cacheFolder={mediaCacheFolder(c)}
-                      messageId={m.id}
+                      viewer={profile.user}
+                      created={m.created}
+                      key={JSON.stringify([api.base, profile.user, c.id, m.id, m.created])}
                     />
                   )}
                   {m.reactions.length > 0 && (

@@ -427,7 +427,7 @@ function LocalMediaCache() {
     <details className="roleSettings">
       <summary>本机媒体存储管理</summary>
       <p>
-        看过或播过的图片和视频会按公共频道和私聊对象自动分文件夹保存在本机。点开目录就能按聊天分类自由删文件清空间。
+        图片和视频按频道和私聊对象保存在本机。不同账号不会自动复用附件，旧版缓存仍可从目录查找。此目录由同一 Windows 用户共享，全部清理会影响所有小队和账号。
       </p>
       {stats && (
         <p className="tabular" role="status">

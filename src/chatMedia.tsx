@@ -5,12 +5,10 @@ import { desktop } from './room'
 import { Modal } from './options'
 import {
   hasCachedMedia,
-  legacyMediaCacheKey,
-  mediaCacheFileKey,
-  mediaPosterKey,
   readCachedMedia,
   writeCachedMedia,
 } from './mediaCache'
+import { mediaKeys } from './mediaKeys'
 
 export type Attachment = {
   name: string
@@ -226,15 +224,17 @@ export function ChatMedia({
   resize,
   allowSave = false,
   cacheFolder,
-  messageId,
+  viewer,
+  created,
 }: {
   api: API
   path: string
   media: Attachment
   resize: () => void
   allowSave?: boolean
-  cacheFolder?: string
-  messageId?: number
+  cacheFolder: string
+  viewer: string
+  created: number
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
@@ -248,11 +248,17 @@ export function ChatMedia({
   const src = useLocalURL(blob)
   const posterSrc = useLocalURL(posterBlob)
   const video = media.mime.startsWith('video/')
-  const legacyKey = legacyMediaCacheKey(api.base, path, 'media')
-  const legacyPosterKey = legacyMediaCacheKey(api.base, path, 'poster')
-  const mediaKey =
-    cacheFolder && messageId ? mediaCacheFileKey(cacheFolder, messageId, media.name) : legacyKey
-  const posterKey = mediaPosterKey(api.base, path)
+  const [keys, setKeys] = useState<Awaited<ReturnType<typeof mediaKeys>> | null>()
+  const mediaKey = keys?.media
+  const posterKey = keys?.poster
+  useEffect(() => {
+    if (!visible) return
+    let cancelled = false
+    void mediaKeys(api.base, viewer, path, created, cacheFolder, media)
+      .catch(() => null) // No secure context: allow network playback without caching.
+      .then(value => { if (!cancelled) setKeys(value) })
+    return () => { cancelled = true }
+  }, [visible, api.base, viewer, path, created, cacheFolder, media.name, media.size, media.mime])
 
   useEffect(() => {
     if (media.expired) setExpired(true)
@@ -270,13 +276,43 @@ export function ChatMedia({
     return () => observer.disconnect()
   }, [visible])
 
-  // Check local cache on visibility for expired items and images.
+  // Defer both cache and network work until a message is near the viewport.
   useEffect(() => {
-    if (!visible) return
-    let cancelled = false
-    if (!video && !attempt && !blob) {
-      void readCachedMedia(mediaKey, media.mime, legacyKey).then((local) => {
-        if (cancelled) return
+    if (!visible || keys === undefined) return
+    if (!video) {
+      request(value => value || 1)
+      return
+    }
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+    void (async () => {
+      const exists = mediaKey && await hasCachedMedia(mediaKey)
+      if (controller.signal.aborted) return
+      setCachedLocally(!!exists)
+      setCheckedExpired(true)
+      if (media.expired || !media.hasPoster) return
+      const local = posterKey && await readCachedMedia(posterKey, 'image/jpeg')
+      if (signal.aborted) return
+      if (local) return setPosterBlob(local)
+      const response = await api.request('/api/channels' + path + '/poster', 'GET', {}, undefined, signal)
+      const poster = await response.blob()
+      if (!signal.aborted && poster.size > 0 && ['image/jpeg', 'image/png', 'image/webp'].includes(poster.type)) {
+        setPosterBlob(poster)
+        if (posterKey) void writeCachedMedia(posterKey, poster)
+      }
+    })().catch(() => {})
+    return () => controller.abort()
+  }, [visible, video, keys, api, path, mediaKey, posterKey, media.expired, media.hasPoster])
+
+  // Load full media (prefer local cache first, then server, saving to local cache after fetch).
+  useEffect(() => {
+    if (!attempt || keys === undefined || blob) return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)])
+    void (async () => {
+      try {
+        const local = mediaKey && attempt === 1 && await readCachedMedia(mediaKey, media.mime, media.size)
+        if (signal.aborted) return
         if (local) {
           setBlob(local)
           setCachedLocally(true)
@@ -284,70 +320,15 @@ export function ChatMedia({
           return
         }
         setCheckedExpired(true)
-        if (!media.expired) request(1)
-      })
-      return () => {
-        cancelled = true
-      }
-    }
-    if (video) {
-      void hasCachedMedia(mediaKey, legacyKey).then((exists) => {
-        if (cancelled) return
-        if (exists) setCachedLocally(true)
-        setCheckedExpired(true)
-      })
-      if (!posterBlob) {
-        void readCachedMedia(posterKey, 'image/jpeg', legacyPosterKey).then((localPoster) => {
-          if (cancelled) return
-          if (localPoster) {
-            setPosterBlob(localPoster)
-            return
-          }
-          if (!media.hasPoster || media.expired) return
-          const controller = new AbortController()
-          void api
-            .request('/api/channels' + path + '/poster', 'GET', {}, undefined, controller.signal)
-            .then(async (res) => {
-              const p = await res.blob()
-              if (!cancelled && p.size > 0) {
-                setPosterBlob(p)
-                void writeCachedMedia(posterKey, p)
-              }
-            })
-            .catch(() => {})
-        })
-      }
-    }
-    return () => {
-      cancelled = true
-    }
-  }, [visible, video, attempt, blob, posterBlob, api, path, mediaKey, posterKey, media.mime, media.expired, media.hasPoster])
-
-  // Load full media (prefer local cache first, then server, saving to local cache after fetch).
-  useEffect(() => {
-    if (!attempt) return
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)])
-    void (async () => {
-      try {
-        const local = await readCachedMedia(mediaKey, media.mime, legacyKey)
-        if (signal.aborted) return
-        if (local) {
-          setBlob(local)
-          setCachedLocally(true)
-          return
-        }
-        if (expired) {
-          return
-        }
+        setCachedLocally(false)
+        if (expired) return
         const response = await api.request('/api/channels' + path + '/media', 'GET', {}, undefined, signal)
         if (response.headers.get('Content-Type') !== media.mime) throw Error('附件格式不符')
         const file = await response.blob()
         if (file.size !== media.size) throw Error('附件没有下载完整')
         if (!signal.aborted) {
           setBlob(file)
-          setCachedLocally(true)
-          void writeCachedMedia(mediaKey, file)
+          if (mediaKey) void writeCachedMedia(mediaKey, file)
         }
       } catch (e) {
         if (controller.signal.aborted) return
@@ -360,7 +341,7 @@ export function ChatMedia({
       }
     })()
     return () => controller.abort()
-  }, [api, path, attempt, media.mime, media.size, mediaKey, expired])
+  }, [api, path, attempt, media.mime, media.size, keys, mediaKey, expired, blob])
 
   const [saving, setSaving] = useState(false)
   const [saveError, reportSave] = useState('')
@@ -396,7 +377,7 @@ export function ChatMedia({
           <FileX2 />
           <div>
             <b>文件已过期</b>
-            <small>超过服务端缓存上限已清理，本机未保存副本</small>
+            <small>服务端已清理，本机未找到可确认归属的副本</small>
           </div>
         </div>
       ) : error ? (
