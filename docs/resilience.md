@@ -126,3 +126,28 @@ node --test --test-concurrency=1 tests/avatars.mjs tests/nicknames.mjs tests/gam
 3. Mac ARM64 隔离测试机使用临时数据和测试启动器，挂载与卸载测试盘，验证存储提示、安装计划、活动变化撤销确认和重启后静音回房。用合成数据库快照检查失败回退，勿指向正式数据。
 4. 签名升级仅在隔离 Windows 测试虚拟机和专用测试信任配置中验证。先快照，分别测试有效包、验签失败和断网，检查旧版可启动、文件传输阻止重启、重启后设置保留。不要用本 QA 调试包当安装器。
 当前停点为本地验收完成，下一步依赖上述设备或授权。
+
+
+## 声音控制与本机 RNNoise · QA-57a9e63
+
+独立工作树 C:\Users\sunru\Documents\ChatGPT\squad_resilience_080，分支 dev/resilience-080。基线 6b86434，381b503 本机混音，ee973fc 语音门限和增益，57a9e63 本地 RNNoise（应用构建），43451ef Windows 自动验收。原 squad_dc master 64cc889 仍只有 M src/screen.ts，SHA256 F86742C6BBA3B39431FB208551DB639680BC81853BDBC6BD7FC74853204DFCD1。没有更改生产配置、直播策略、按住说话或 #8 离线清理。后两项及更新保护扩展暂缓。
+
+- 默认沿用 LiveKit 基础麦克风。手动静音立即禁用处理轨，关闭输入门并清除历史。门限默认关闭，启用时初始 -42 dBFS，可调 -65 至 -15，关闭门限低 6 dB，保持 240 ms；增益 10% 至 200%，高峰软限幅。队友语音与共享音频按服务地址、当前账号、对端身份和来源分别记在本机。
+- 高级模式默认关闭。48 kHz AudioWorklet 本机处理，加载同源固定 WASM 并校验 SHA-256。Chromium 可接受但忽略降噪约束变更，故重启同一设备采集并核实基础降噪已关闭，保留 AEC。切换时可能短暂中断。模型失败回基础模式，处理链失败时明确提示门限和增益失效。门限不是隐私开关，保密时请手动静音。
+- @jitsi/rnnoise-wasm 0.2.1 原始文件与固定仓库一致，Xiph 9acc1e5 随源码的 15 组模型权重及偏置在二进制中逐组核对。BSD-3-Clause、Apache-2.0 与历史 MIT 说明、哈希及来源见 public/third-party/RNNoise-LICENSE.txt 和包内副本。无外部推理服务、API 费用或运行时第三方下载。网页由所连接的 Hub 提供静态文件。仅测试用公有领域 Dvortygirl 人声 https://commons.wikimedia.org/wiki/File:En-us-hello.ogg 。
+
+### 隔离复测与实际输出
+
+仅在隔离环境进行，使用仓库已有离线工具链、GOMAXPROCS=2、CARGO_PROFILE_DEV_DEBUG=0、TAURI_CONFIG='{"identifier":"dev.squadhub.resilience080","productName":"SquadHub Local QA"}'。先检查无冲突进程，不关闭其他用户程序。以下路径相对独立工作树。
+
+1. npm.cmd run build → built in 2.97s（仍有 Vite 大块警告）。server 下 go build -o ../.tools/hub10.exe . → exit=0。日志 .tools/build10.log 和 go10.log。
+2. HUB_BIN=.tools/hub10.exe，LIVEKIT_BIN=../squad_dc/.tools/lkwin/livekit-server.exe，均用绝对路径。node --test --test-concurrency=1 tests/audio-mix.mjs tests/mic-dsp.mjs tests/mic-room.mjs tests/rnnoise.mjs → .tools/audio10.log，tests 4, pass 4, fail 0, skipped 0, duration_ms 12960.6065。
+   - Chrome 真实音频元素与模拟换轨事件中，语音 0.43、共享 0.27 静音、另一人 1.0，换轨及实例重建后保持隔离。44.1/48 kHz 离线音频检验字头、停顿、尾音、关门和限幅。44.1 kHz 起音峰 0.23958，稳态 0.24，关闭后 4.82e-7，极值 0.999。
+   - 单 Chrome 合成设备，回环 LiveKit 临时账号，实际开麦、调增益、读取电平、注入损坏模型后回退、重新启用、手动静音再开、刷新默认不开麦、关闭 AI 恢复系统降噪及模拟创建音频节点失败。运行中 [采样率, 基础降噪, AEC] = [48000, false, true]。
+   - 四秒离线样本 renderMs 62.7，相关系数 0.99447，估计处理延迟 20 ms，单一纯噪声段 -39.06 dB。非端到端延迟、实时 CPU 或真人听感测量。
+3. server 下 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o ../.tools/hub10-darwin-arm64 . 和 src-tauri 下 cargo build --locked --offline -j 1 → .tools/mac10.log 与 desktop10.log 均 exit=0。release/QA-57a9e63 下 windows/squadhub.exe（未签名调试版，保留旁边 DLL）、server/hub.exe、server/hub-darwin-arm64 及许可。SHA256SUMS 已与源产物核对。两个 Hub 均包含原样 WASM。
+4. SQUAD_DESKTOP_BIN 与 HUB_BIN 指向上述包的 Windows exe，LIVEKIT_BIN 同前，运行 ./tests/native-smoke.ps1 -AudioOnly → .tools/native10.log，Native isolated login and muted join passed，Native muted audio settings pass 0 / pass 1，退出码 0。首次脚本把开关识别为 CheckBox 失败，修正为查找 TogglePattern 后通过。真实 WebView2 使用临时配置，全程不开麦，确认开关默认关闭、100% 与 -42、重启保持开启选择且未开麦。测试进程已退出。
+
+### 停点与回滚
+
+本地交付后等待真人授权验收。先在 Windows 上用耳机和外放分别对比基础与 AI，轻声起音、句尾、键盘、双讲及回声；再热插拔 USB/蓝牙，切房和断线重连，双人确认静音无声、声音板与直播音量互不干扰，测量游戏帧时间和通话延迟。WebView2 实际采集与 WASM 运行、真实跨区、Mac 实机和签名升级均未验证。无需改动服务数据即可先点声音页恢复默认，队友本机音量单独重设。完整回滚时退出 QA 并改用保留的 release/QA-45633dc 配套客户端和 Hub。代码回溯可从 6b86434 另建工作树，不覆盖现有修改。
