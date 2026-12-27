@@ -11,8 +11,11 @@ const { HUB_BIN: hub, LIVEKIT_BIN: lk } = process.env
 const url = 'http://127.0.0.1:17489'
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 
+const uplink = process.env.SQUAD_SFU_UPLINK === '1'
 test(
-  'one shaped subscriber switches layers independently and recovers',
+  uplink
+    ? 'simulcast uplink keeps the selected target and recovers both subscribers'
+    : 'one shaped subscriber switches layers independently and recovers',
   { skip: !hub || !lk, timeout: 300000 },
   async (t) => {
     const dir = mkdtempSync(resolve('.tools', 'viewers-'))
@@ -47,7 +50,7 @@ test(
     await sleep(800)
     assert.ok(procs.every((p) => p.exitCode === null))
     const errors = []
-    // One NAT mapping per ICE transport. Shape only SFU -> Sol media.
+    // One NAT mapping per ICE transport. Shape only Orion -> SFU or SFU -> Sol media.
     const ip = '127.0.0.1'
     const relay = createSocket('udp4'),
       peers = new Map()
@@ -62,25 +65,32 @@ test(
       for (const socket of peers.values()) socket.close()
       relay.close()
     })
+    function transport(packet, forward) {
+      if ((packet[0] & 192) !== 128) return forward()
+      bytes += packet.length
+      if (!limited) return forward()
+      const now = performance.now()
+      if (next - now > 100) return dropped++
+      next = Math.max(next, now) + (packet.length * 8) / (uplink ? 610 : 760)
+      setTimeout(
+        () => {
+          if (!closed) forward()
+        },
+        25 + next - now,
+      )
+    }
     relay.on('message', (data, { port }) => {
       if (!peers.has(port)) {
         const socket = createSocket('udp4')
         peers.set(port, socket)
         socket.bind(0, ip)
         socket.on('message', (packet) => {
-          const forward = () => {
-            if (!closed) relay.send(packet, port, ip)
-          }
-          if ((packet[0] & 192) !== 128) return forward()
-          bytes += packet.length
-          if (!limited) return forward()
-          const now = performance.now()
-          if (next - now > 100) return dropped++
-          next = Math.max(next, now) + (packet.length * 8) / 760
-          setTimeout(forward, 25 + next - now)
+          const forward = () => relay.send(packet, port, ip)
+          if (!closed) uplink ? forward() : transport(packet, forward)
         })
       }
-      peers.get(port).send(data, 7882, ip)
+      const forward = () => peers.get(port).send(data, 7882, ip)
+      uplink ? transport(data, forward) : forward()
     })
     async function joinRoom(name) {
       const p = await browser.newPage({ viewport: { width: 1280, height: 720 } })
@@ -89,7 +99,7 @@ test(
       await p.addInitScript(
         (port) => {
           window.pcs = new Set()
-          // Suppress trickle and inline host candidates for Sol. Otherwise the
+          // Suppress trickle and inline host candidates for the shaped endpoint. Otherwise the
           // server can discover a direct peer-reflexive path around the relay.
           if (port !== 7882) {
             window.RTCPeerConnection = class extends RTCPeerConnection {
@@ -159,7 +169,7 @@ test(
             return stream
           }
         },
-        name === 'Sol' ? relay.address().port : 7882,
+        name === (uplink ? 'Orion' : 'Sol') ? relay.address().port : 7882,
       )
       await p.goto(url)
       await p.locator('input[type=password]').fill(Members[name])
@@ -215,6 +225,55 @@ test(
     }
     await observe('baseline', 55, 720)
     assert.ok(bytes > 100000)
+    if (uplink) {
+      const inspect = () =>
+        a.evaluate(async () => {
+          for (const pc of window.pcs) {
+            const tx = pc.getSenders().find((s) => s.track?.kind === 'video')
+            if (!tx) continue
+            const params = tx.getParameters()
+            const layers = [...(await tx.getStats()).values()]
+              .filter((r) => r.type === 'outbound-rtp' && r.kind === 'video')
+              .map((r) => [r.rid, r.frameHeight, r.framesEncoded, r.qualityLimitationReason])
+            return {
+              policy: params.degradationPreference,
+              enc: params.encodings.map((e) => [
+                e.rid,
+                e.maxBitrate,
+                e.maxFramerate,
+                e.scaleResolutionDownBy ?? 1,
+              ]),
+              layers,
+            }
+          }
+        })
+      const base = await inspect()
+      console.log('initial sender', JSON.stringify(base))
+      assert.equal(base.policy, 'maintain-resolution')
+      assert.ok(base.enc.some((e) => e[3] === 1 && e[1] === 2000000))
+      const start = await Promise.all([read(b), read(c)])
+      const initial = bytes
+      limited = true
+      let constrained = false
+      for (let i = 0; i < 20; i++) {
+        await sleep(1000)
+        const tx = await inspect()
+        const viewers = await Promise.all([read(b), read(c)])
+        console.log('uplink', i, JSON.stringify(tx.layers), JSON.stringify(viewers), bytes, dropped)
+        assert.deepEqual(tx.enc, base.enc)
+        assert.equal(tx.policy, base.policy)
+        assert.match(await a.locator('.streamQuality b').innerText(), /目标 720p30/)
+        constrained ||= tx.layers.some((layer) => layer[3] === 'bandwidth')
+      }
+      limited = false
+      assert.ok(bytes - initial > 400000 && dropped > 0 && constrained)
+      const end = await Promise.all([read(b), read(c)])
+      for (const i of [0, 1]) assert.ok(end[i][2] > start[i][2] + 150)
+      await observe('uplink-recovery', 120, 720)
+      assert.deepEqual((await inspect()).enc, base.enc)
+      assert.deepEqual(errors, [])
+      return
+    }
     limited = true
     const before = bytes
     const weak = await observe('limited', 40, 360)
