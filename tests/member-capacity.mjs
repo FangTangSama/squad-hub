@@ -26,6 +26,8 @@ test('ninth member joins, honors private ACL, and watches one synthetic publishe
     channel: 'chrome',
     headless: true,
     args: [
+      // Keep a default-renderer run available alongside the hybrid GPU fallback.
+      ...(process.env.SQUAD_SOFTWARE_CAMERA === '1' ? ['--disable-gpu'] : []),
       '--autoplay-policy=no-user-gesture-required',
       '--mute-audio',
       '--use-fake-device-for-media-stream',
@@ -101,10 +103,49 @@ test('ninth member joins, honors private ACL, and watches one synthetic publishe
   await button(nine, '静音').click()
   await button(nine, '开麦').waitFor()
   await owner.bringToFront()
+  // Distinguish the browser's fake camera from encoding, SFU and playback.
+  if (process.env.SQUAD_CANVAS_CAMERA === '1') {
+    await owner.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 640
+      canvas.height = 360
+      const context = canvas.getContext('2d')
+      let frame = 0
+      const paint = () => {
+        context.fillStyle = frame++ % 2 ? '#acd' : '#456'
+        context.fillRect(0, 0, canvas.width, canvas.height)
+      }
+      paint()
+      const timer = setInterval(paint, 100)
+      const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async constraints => {
+        if (!constraints.video) return original(constraints)
+        const stream = canvas.captureStream(10)
+        stream.addEventListener('inactive', () => clearInterval(timer), { once: true })
+        return stream
+      }
+    })
+  }
   await button(owner, '开启摄像头').click()
   await button(owner, '关闭摄像头').waitFor()
+  await nine.bringToFront()
   await nine.locator('.member').filter({ hasText: 'Orion' }).getByRole('button', { name: '观看直播' }).click()
-  await nine.waitForFunction(() => [...document.querySelectorAll('video')].some(v => v.videoWidth > 0 && v.currentTime > 0))
+  try {
+    await nine.waitForFunction(() => [...document.querySelectorAll('video')].some(v => v.videoWidth > 0 && v.currentTime > 0))
+  } catch (error) {
+    // Report only playback counters, never stream IDs, labels, URLs or credentials.
+    for (const [role, page] of [['sender', owner], ['viewer', nine]]) {
+      const metrics = await page.evaluate(() => [...document.querySelectorAll('video')].map(video => ({
+        width: video.videoWidth, frames: video.getVideoPlaybackQuality().totalVideoFrames,
+        paused: video.paused, time: video.currentTime,
+        tracks: video.srcObject?.getVideoTracks().map(t => ({ muted: t.muted, state: t.readyState })),
+      })))
+      console.log(role, JSON.stringify(metrics), 'stage', await page.locator('.stage').count(),
+        'loading', await page.getByText('正在加载画面…', { exact: true }).count(),
+        'camera enabled', await button(page, '关闭摄像头').count())
+    }
+    throw error
+  }
   assert.equal(await outsider.locator('.watch').count(), 0)
   await button(owner, '关闭摄像头').click()
   assert.deepEqual(errors, [])

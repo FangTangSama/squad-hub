@@ -51,9 +51,18 @@ $env:HUB_BIN = (Resolve-Path release/QA-dfcf6e8/server/hub.exe).Path
 $env:LIVEKIT_BIN = "$base\.tools\lkwin\livekit-server.exe"
 $env:SQUAD_DESKTOP_BIN = (Resolve-Path release/QA-dfcf6e8/windows/squadhub.exe).Path
 & ./tests/native-smoke.ps1
+$env:SQUAD_SOFTWARE_CAMERA = "1"
 node --test --test-concurrency=1 tests/avatars.mjs tests/nicknames.mjs tests/game-status.mjs tests/member-capacity.mjs tests/voice-move.mjs tests/channel-recovery.mjs tests/chat-local.test.mjs tests/direct-chat.mjs tests/offline-inventory.mjs
 ```
 
 ## 回滚与交接
 
 直接关闭 QA 客户端并使用原版本。master 的 64cc889 和原有未提交文件均保留，未迁移真实用户数据。需要重建旧代码可在主仓库另建工作树 git worktree add --detach ../squad_baseline_64cc889 64cc889。勿在主工作树覆盖 src/screen.ts。测试临时账号和 WebView2 数据位于被忽略的 .tools 子目录，不应随包复制。后续重点为真实耳机回声、混合显卡、Steam/Epic 前台游戏、Mac 运行和签名安装升级演练。
+
+## 交付目录复验
+- release/QA-dfcf6e8 下 SHA256SUMS 四项与 Get-FileHash 一致。squadhub.exe 为 f262b69cb0960d35f5db46cce7d7b3739a2eb401b09c1fc829b81db84c88fed3。原工作区 screen.ts 与 .tools/screen-local-original.ts 的 SHA256 均为 F86742C6BBA3B39431FB208551DB639680BC81853BDBC6BD7FC74853204DFCD1。
+- 上述 tests/native-smoke.ps1 直接使用交付目录的 EXE，输出 Native isolated login and muted join passed / Native default and adaptive toggle passed / Native restart and muted rejoin passed（.tools/packaged.log）。
+- 上述九项串行复测首次 pass 8, fail 1, skipped 0, duration_ms 171156.9415（.tools/matrix.log）。头像、昵称、游戏状态、频道恢复、私聊、附件、文件清单和语音移动成功。第九人正常加入、权限和开麦通过，最后播放合成画面时超时。对齐 e2e 的软件渲染设置并将观看者置前后，node --test tests/member-capacity.mjs → pass 1, fail 0, duration_ms 21078.9657（.tools/capacity-retest.log）。保留原 12 秒播放断言，再按渲染模式分别复验。
+
+- 随后均单独运行 node --test tests/member-capacity.mjs。Chrome 内置模拟摄像头与默认渲染组合再次超时（.tools/capacity-default.log，34552.6149 ms），诊断显示超时时两页均没有 video 元素（.tools/capacity-diag.log），无法确认具体根因。只设置 SQUAD_SOFTWARE_CAMERA=1 后两次通过（.tools/capacity-software.log 21445.2383 ms，.tools/capacity-final.log 22185.8895 ms）。只设置 SQUAD_CANVAS_CAMERA=1，保留默认渲染并使用合成 640×360 画布作为摄像头，pass 1, fail 0, duration_ms 23700.1304（.tools/capacity-canvas.log）。两个开关均仅影响测试。未验证真实摄像头、多机或 16 人负载。
+- 当前分支状态以 git status -sb、git log -10 --oneline 为准。dfcf6e8 后仅涉及测试与文档。恢复工作可在新 PowerShell 进程中使用上面环境变量；Git 位于用户目录下 .cache/codex-runtimes/codex-primary-runtime/dependencies/native/git/cmd/git.exe。提交使用进程级 git -c user.name=Codex -c user.email=codex@localhost commit，未修改 Git 配置。下一步优先在另一台 Windows 物理摄像头环境复核首次出帧和实际音频切换取消，之后进行 Mac 启动与隔离升级验收。
