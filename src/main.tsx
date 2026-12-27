@@ -8,11 +8,8 @@ import { BoardPanel, ChannelEditor, type Editor } from './channels'
 import type { Channel } from './session'
 import { keyName } from './keys'
 import {
-  ArrowDownToLine,
   ArrowRight,
   Cloud,
-  CloudOff,
-  File,
   FolderOpen,
   Hash,
   MessageSquare,
@@ -25,7 +22,6 @@ import {
   Mic,
   MicOff,
   MonitorUp,
-  Play,
   RefreshCw,
   Send,
   Square,
@@ -46,7 +42,8 @@ import { MemberPanel, Roster, Stage, Player } from './lobby'
 import { Modal, Settings } from './options'
 import { chimes, type Effects } from './cues'
 import { presets, saveCodec, storedCodec, type StreamCodec } from './room'
-import { download, format, message, type Stored, type Status } from './files'
+import { FileInbox, useFileList } from './file-inbox'
+import { download, format, message, type Status } from './files'
 import { Direct, type Incoming } from './direct'
 import { windows, windowList } from './audio'
 import { Mark } from './art'
@@ -111,9 +108,9 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     [simulcast, setSimulcast] = useState(false),
     [adaptive, setAdaptive] = useState(false),
     [codec, setCodec] = useState<StreamCodec>(storedCodec)
-  const [to, setTo] = useState(others[0] ?? ''),
-    [files, setFiles] = useState<Stored[]>([]),
-    [storage, setStorage] = useState(profile.storage)
+  const [to, setTo] = useState(others[0] ?? '')
+  const fileList = useFileList(session, tab === 'files')
+  const { storage, reload } = fileList
   const [play, setPlay] = useState(''),
     [incoming, setIncoming] = useState<Incoming>()
   const [offline, setOffline] = useState<globalThis.File>()
@@ -133,14 +130,6 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     setProgress(undefined)
     notice(s)
   }
-  const reload = () =>
-    api
-      .list()
-      .then((r) => {
-        setFiles(r.files)
-        setStorage(r.storage)
-      })
-      .catch((e) => notice(message(e)))
   useEffect(() => {
     const d = new Direct(
       session.bus,
@@ -164,12 +153,6 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     if (!session.switching && !session.voiceId && tab === 'voice') setTab('chat')
     if (textId !== textChannel.id) setTextId(textChannel.id)
   }, [inVoice, session.switching, session.voiceId, tab, textChannel.id, textId, dialog])
-  useEffect(() => {
-    if (tab !== 'files' || session.saving) return
-    void reload()
-    const timer = setInterval(reload, 15000)
-    return () => clearInterval(timer)
-  }, [tab, session.saving])
   const job = async (fn: (s: AbortSignal) => Promise<void>, label: string) => {
     if (busy.current) return
     const c = (abort.current = new AbortController())
@@ -614,7 +597,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
           <div className="files">
             <div className="line">
               <h3>发送文件</h3>
-              <button title="刷新" onClick={() => void reload()}>
+              <button title="刷新" disabled={fileList.loading} onClick={reload}>
                 <RefreshCw />
               </button>
             </div>
@@ -665,67 +648,19 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                 )}
               </p>
             </div>
-            <div className="line">
-              <h4>服务器文件</h4>
-              <small>
-                {storage ? (
-                  <>
-                    <Cloud /> 存储在线
-                  </>
-                ) : (
-                  <>
-                    <CloudOff /> 存储盘未连接
-                  </>
-                )}
-              </small>
-            </div>
-            {!files.length && (
-              <div className="emptyFiles">
-                <FolderOpen size={34} />
-                <p>还没有离线文件</p>
-                <small>在线直传的文件只保存在接收设备。</small>
-              </div>
-            )}
-            {files.map((f) => (
-              <div key={f.ID} className="file">
-                <File />
-                <div>
-                  <b>{f.Name}</b>
-                  <small>
-                    {format(f.Size)} · {f.Sender} → {f.Recipient} ·{' '}
-                    {new Date(f.Created * 1000).toLocaleDateString()}
-                  </small>
-                </div>
-                {/\.(mp4|webm|mov|m4v)$/i.test(f.Name) && (
-                  <button
-                    title="播放"
-                    onClick={() =>
-                      api
-                        .link(f.ID)
-                        .then((s) => {
-                          setPlay(s)
-                          setDialog('play')
-                        })
-                        .catch((e) => notice(message(e)))
-                    }
-                  >
-                    <Play />
-                  </button>
-                )}
-                <button
-                  title="下载"
-                  disabled={!!progress || !storage}
-                  onClick={() =>
-                    void job(
-                      (s) => download(api, f, update, s, () => session.beginTransfer()),
-                      '下载操作已完成',
-                    )
-                  }
-                >
-                  <ArrowDownToLine />
-                </button>
-              </div>
-            ))}
+            <FileInbox
+              session={session}
+              list={fileList}
+              busy={!!progress}
+              play={f => void api.link(f.ID).then(url => {
+                setPlay(url)
+                setDialog('play')
+              }).catch(e => notice(message(e)))}
+              save={f => void job(
+                signal => download(api, f, update, signal, () => session.beginTransfer()),
+                '下载操作已完成',
+              )}
+            />
           </div>
         )}
         {progress && (

@@ -563,6 +563,91 @@ select option {
 .files h4 {
   font-size: 15px;
 }
+.fileTools,
+.fileQuery,
+.fileTools [role=group],
+.fileAlert,
+.fileCount {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fileTools {
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.fileQuery {
+  flex: 1 1 210px;
+  min-width: 0;
+  padding: 0 10px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  color: var(--text-2);
+  transition: border-color var(--dur-2);
+}
+.fileQuery:focus-within {
+  border-color: var(--accent-text);
+}
+.fileQuery .lucide,
+.fileCount .lucide {
+  width: 15px;
+  height: 15px;
+}
+.files .fileQuery input {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 0;
+  color: var(--text);
+  font-size: var(--fs-s);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+.fileTools [role=group] {
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-m);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+}
+.fileTools button,
+.fileCount button,
+.fileAlert button,
+.moreFiles {
+  font-size: var(--fs-xs);
+  border-radius: var(--r-s);
+  padding: 7px 9px;
+  color: var(--text-2);
+}
+.fileTools button[aria-pressed=true] {
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent-text) 14%, transparent);
+  font-weight: var(--fw-semi);
+}
+.fileCount,
+.fileAlert {
+  flex-wrap: wrap;
+  min-height: 36px;
+  justify-content: space-between;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+.fileAlert {
+  color: var(--warn);
+}
+.fileAlert button,
+.fileCount button {
+  color: var(--accent-text);
+}
+.moreFiles {
+  display: block;
+  margin: 16px auto;
+  border: 1px solid var(--line);
+}
+.file small {
+  overflow-wrap: anywhere;
+}
 .emptyFiles {
   padding: 48px 0;
   display: grid;

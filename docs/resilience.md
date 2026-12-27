@@ -77,3 +77,8 @@ node --test --test-concurrency=1 tests/avatars.mjs tests/nicknames.mjs tests/gam
 - 9394540 后，node --test tests/file-recovery.mjs 旧版在服务端已保存分块、回执丢失时等待投递成功超时（.tools/file-before.log）。现用 HEAD 核对总长和偏移再续传，下载仅在 206、范围与长度匹配后落盘，保留完整 SHA 校验。只对网络故障和有限临时状态重试 3 次，间隔 750/1500/3000 ms，用户暂停可打断等待，413 立即报错。初次创建请求和本地磁盘写入不自动重试。
 - npm.cmd run build → built in 3.02s，重建 hub2.exe。node --test tests/file-recovery.mjs → pass 1, fail 0, skipped 0, duration_ms 22850.1426（.tools/file-after.log）。临时两段文件，首尾回执丢失、中间 502、范围下载中断、暂停、限额及连续 503 均通过。使用 Chrome 隔离存储。
 - 下一步为文件列表错误恢复、搜索及长列表渲染。
+
+## 第二轮 · 查找文件
+- 4a40be1 后提取 FileInbox 与 useFileList，按收发、文件名、成员或昵称搜索，在所有已授权记录中筛选，首次仅渲染 40 条。延迟下次轮询到本次结束，离开页面会取消，失败时标示上次结果和重试。API 仍发送完整清单，分页仅减少 DOM 成本。
+- npm.cmd run build → built in 3.05s。node --test tests/file-inbox.mjs → pass 1, fail 0, duration_ms 6470.1571。84 条模拟记录，首次及后续 503，搜索末页，筛选恢复。1176、820、390 像素宽均 overflow 0，搜索输入区分别为 618.47、295.81、309 像素（.tools/inbox.log）。node --test tests/file-recovery.mjs → pass 1, fail 0, duration_ms 22328.7634。
+- 下一步检查隐私、跨账号本地文件缓存与升级边界，再制作本轮隔离构建。

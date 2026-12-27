@@ -161,8 +161,8 @@ export class API {
     )
     return res.status === 204 ? (undefined as T) : res.json()
   }
-  async list(): Promise<{ files: Stored[]; storage: boolean }> {
-    return (await this.request('/api/files')).json()
+  async list(signal: AbortSignal): Promise<{ files: Stored[]; storage: boolean }> {
+    return (await this.request('/api/files', 'GET', {}, undefined, networkSignal(signal, 12000))).json()
   }
   async link(id: string, signal?: AbortSignal) {
     const timeout = signal ? networkSignal(signal, 15000) : AbortSignal.timeout(15000)
