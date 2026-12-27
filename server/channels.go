@@ -104,6 +104,7 @@ func (h *hub) channelRoutes(m *http.ServeMux) {
 	}
 	m.HandleFunc("POST /api/channels/{channel}/move", h.auth(h.moveMember))
 	m.HandleFunc("POST /api/channels/{channel}/join", h.auth(h.voiceToken))
+	m.HandleFunc("POST /api/channels/{channel}/messages/search", h.auth(h.searchMessages))
 	m.HandleFunc("POST /api/channels/{channel}/messages/media", h.fileRequest(h.auth(h.uploadChatMedia)))
 	m.HandleFunc("GET /api/channels/{channel}/messages/{message}/media", h.fileRequest(h.auth(h.readChatMedia)))
 	m.HandleFunc("GET /api/channels/{channel}/messages/{message}/poster", h.fileRequest(h.auth(h.readChatPoster)))
