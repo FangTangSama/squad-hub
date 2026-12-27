@@ -396,9 +396,18 @@ pub fn audio_windows() -> Vec<(u32, String)> {
     ranked.into_iter().map(|(_, pid, label)| (pid, label)).collect()
 }
 
-#[tauri::command]
-pub fn stop_audio() {
+pub fn stop_all_audio() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+// An IPC response from the previous room can arrive after a new capture starts.
+fn stop_generation(current: &AtomicU64, id: u64) {
+    let _ = current.compare_exchange(id, id.wrapping_add(1), Ordering::SeqCst, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn stop_audio(id: u64) {
+    stop_generation(&GENERATION, id);
 }
 
 fn capture(pid: u32, id: u64, stream: &Channel<Response>) -> Result<(), Box<dyn std::error::Error>> {
@@ -466,7 +475,7 @@ fn capture_bound(
 }
 
 #[tauri::command]
-pub fn start_audio(pid: u32, stream: Channel<Response>) -> Result<(), String> {
+pub fn start_audio(pid: u32, stream: Channel<Response>) -> Result<u64, String> {
     if pid != 0 {
         let procs = snapshot_processes();
         let self_tree = descendants_of(std::process::id(), &procs);
@@ -480,12 +489,22 @@ pub fn start_audio(pid: u32, stream: Channel<Response>) -> Result<(), String> {
             let _ = stream.send(Response::new(vec![0u8]));
         }
     }).map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_or_duplicate_stop_never_interrupts_new_audio() {
+        let current = AtomicU64::new(5);
+        stop_generation(&current, 4);
+        assert_eq!(current.load(Ordering::SeqCst), 5);
+        stop_generation(&current, 5);
+        stop_generation(&current, 5);
+        assert_eq!(current.load(Ordering::SeqCst), 6);
+    }
 
     fn mk_procs(rows: &[(u32, u32, &str)]) -> HashMap<u32, ProcInfo> {
         rows.iter()

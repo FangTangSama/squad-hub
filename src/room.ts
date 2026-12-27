@@ -429,12 +429,12 @@ export class Voice {
     }
   }
   async switchShareAudio(nextPid: number) {
-    if (this.closed || this.audioSwitching || !this.sharing || this.camera) return
+    const screen = this.screen
+    if (!screen || this.closed || this.audioSwitching || !this.sharing || this.camera) return
     if (nextPid === this.shareAudioPid) return
     this.audioSwitching = true
     this.refresh()
     const p = this.room.localParticipant
-    const screen = this.screen
     let interrupted = false
     try {
       this.nativeStop?.()
@@ -444,18 +444,23 @@ export class Voice {
         old.stop()
         await p.unpublishTrack(old)
       }
+      if (this.closed || this.screen !== screen) return
       if (!nextPid) {
         this.shareAudioPid = 0
         return
       }
+      const controller = new AbortController()
+      this.nativeStop = () => controller.abort()
       const native = await gameTrack(Math.max(0, nextPid), () => {
         if (this.closed || this.screen !== screen) return
         interrupted = true
         this.warn(nextPid < 0 ? '无法继续排除小队语音，已关闭直播声音，请重新选择音源' : '应用音频采集中断，已关闭直播声音')
         if (!this.audioSwitching) void this.switchShareAudio(0)
-      })
-      if (this.closed || this.screen !== screen || !this.sharing || this.camera) {
+      }, controller.signal)
+      if (this.closed || this.screen !== screen || !this.sharing || this.camera || interrupted) {
         native.stop()
+        this.nativeStop = undefined
+        this.shareAudioPid = 0
         return
       }
       this.nativeStop = native.stop
@@ -473,6 +478,7 @@ export class Voice {
       }
       this.shareAudioPid = nextPid
     } catch (e) {
+      if (this.closed || this.screen !== screen) return
       this.nativeStop?.()
       this.nativeStop = undefined
       this.shareAudioPid = 0

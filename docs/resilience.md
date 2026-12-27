@@ -16,3 +16,8 @@
 ## 频道恢复
 - 失败后 1.5–30 秒带随机偏移的指数退避。重试时直接读目录，避免等待 22 秒长轮询。恢复网络和点击重试共用入口，注销移除监听。防止旧请求覆盖新目录。
 - npm.cmd run build → built in 2.89s。重建 Hub 后 node --test tests/channel-recovery.test.mjs → pass 1, fail 0, skipped 0, duration_ms 7926.6105（.tools/recovery.log）。随后改名 tests/channel-recovery.mjs 以免和默认测试并发占用 LiveKit 端口。HUB_BIN 设为本工作树 .tools/hub.exe 绝对路径，LIVEKIT_BIN 设为原 .tools/lkwin/livekit-server.exe。仅回环地址，临时账号，Chrome 合成设备，模拟 HTTP 503 与 online 事件。
+
+## 音频采集与回归
+- 3ca5188 后新增 WASAPI 采集编号、取消初始化、结束 Web Audio 轨。Rust 和 TS 需一同构建。npm.cmd test → pass 17, fail 0, skipped 3。cargo test --locked --offline -j 4 → 20 passed, 0 failed。音源编号与资源释放为模拟测试，未采集真实系统声音。
+- SQUAD_OVERLOAD_SCREEN=1 node --test --test-concurrency=1 tests/channel-recovery.mjs tests/direct-chat.mjs tests/offline-inventory.mjs tests/overload.mjs → pass 4, fail 0, skipped 0, duration_ms 110133.8527。screen video muted; microphone and screen-share audio remained published and playing。合成压力和标签页音频，浏览器输出静音。详见 .tools/integration.log。
+- 原 .tools/cargo、rustup、mingw64/bin；CARGO_PROFILE_DEV_DEBUG=0、CARGO_PROFILE_TEST_DEBUG=0。src-tauri 下设置 TAURI_CONFIG={"identifier":"dev.squadhub.resilience080","productName":"SquadHub Local QA"} 后 cargo build --locked --offline -j 4 → Finished dev profile in 45.28s。开发版独立应用标识，非安装包。

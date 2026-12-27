@@ -26,7 +26,7 @@ fn main() {
     #[cfg(windows)]
     let app = app.plugin(tauri_plugin_updater::Builder::new().build())
         .on_page_load(|view, _| {
-            audio::stop_audio();
+            audio::stop_all_audio();
             let _ = view.run_on_main_thread(|| {
                 overlay::clear();
                 games::stop();
