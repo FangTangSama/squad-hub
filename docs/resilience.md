@@ -21,3 +21,39 @@
 - 3ca5188 后新增 WASAPI 采集编号、取消初始化、结束 Web Audio 轨。Rust 和 TS 需一同构建。npm.cmd test → pass 17, fail 0, skipped 3。cargo test --locked --offline -j 4 → 20 passed, 0 failed。音源编号与资源释放为模拟测试，未采集真实系统声音。
 - SQUAD_OVERLOAD_SCREEN=1 node --test --test-concurrency=1 tests/channel-recovery.mjs tests/direct-chat.mjs tests/offline-inventory.mjs tests/overload.mjs → pass 4, fail 0, skipped 0, duration_ms 110133.8527。screen video muted; microphone and screen-share audio remained published and playing。合成压力和标签页音频，浏览器输出静音。详见 .tools/integration.log。
 - 原 .tools/cargo、rustup、mingw64/bin；CARGO_PROFILE_DEV_DEBUG=0、CARGO_PROFILE_TEST_DEBUG=0。src-tauri 下设置 TAURI_CONFIG={"identifier":"dev.squadhub.resilience080","productName":"SquadHub Local QA"} 后 cargo build --locked --offline -j 4 → Finished dev profile in 45.28s。开发版独立应用标识，非安装包。
+
+## 聊天、画质与原生客户端
+
+- ffc5291 把封面提取纳入可取消的上传流程，视频慢编码期间重复按 Enter 不会额外发送，取消后保留草稿。node --test --test-concurrency=1 tests/chat-local.test.mjs tests/e2e.test.mjs → pass 2, fail 0, skipped 0, duration_ms 66811.5383（.tools/entry.log）。包括 5 MiB 点对点、离线文件、双路直播切换、聊天输入法、权限撤销与设备记忆。
+- 519bb71 在独立树将原工作区行为作为默认，保留 Git 基线的编码器自动降档作为显式可选项。原文件逐字节副本为 .tools/screen-local-original.ts，原工作区未写入。开启后上行/编码受限会影响所有观看者，和单独观众的省流层是两个选项。未勾选时仍有 WebRTC 自身的拥塞控制。
+- SQUAD_QUALITY=1 SQUAD_WEAK_VOICE=1 node --test tests/quality-network.test.mjs → pass 1, fail 0, skipped 0, duration_ms 97002.7763（.tools/weak.log）。Chrome 双端合成流、回环 UDP，240 kbps 限速时 RTT 233 ms，720→540→360，解除后 540→720，最后接收 718 行。额外丢包阶段主动丢弃 140 个上行数据报，音频继续解码 629280 采样，含 53575 隐藏丢失采样。存在损失，不能据此推断实机主观音质。
+- dfcf6e8 增加可指定 SQUAD_DESKTOP_BIN 的桌面测试。node tests/desktop.mjs 在本机没有取得 WebView2 DevToolsActivePort，指定临时回环端口诊断仍 ECONNREFUSED（.tools/desktop.log），完整的托盘、二次启动和快捷键场景尚未复测。替代测试 tests/native-smoke.ps1 仅使用新实例窗口的 UI Automation，独立 WebView2 目录与临时账号，未用键盘或剪贴板。结果见 .tools/native.log。
+- 最后一次 npm.cmd run build → built in 3.00s，主包 1062.79 kB，gzip 313.07 kB，仍有大包告警。npm.cmd test → pass 17, fail 0, skipped 3（需环境变量的用例另行运行）。cargo build --locked --offline -j 4 → Finished dev profile in 4.15s。server 下 go vet ./... 和 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o ../.tools/hub-darwin-arm64 . 均 exit 0。Mac 仅交叉编译。
+
+## 开发包和复测
+
+本机 release/QA-dfcf6e8/windows/squadhub.exe 与旁边的 WebView2Loader.dll 一起使用。server/hub.exe 是 Windows 本地测试服务，server/hub-darwin-arm64 为 Mac 服务。SHA256SUMS 逐文件校验。产物未签名，沿用 0.7.9 版本号，独立 QA 标识。不接入线上或生产升级链。LiveKit 使用原工作区现有二进制，不包含在包中。
+
+从本工作树根目录运行下列 PowerShell 命令。仅用于本机回环测试，需先保证未运行 SquadHub 和 LiveKit。请在单独的 PowerShell 进程中执行以隔离环境变量。
+
+```powershell
+$base = (Resolve-Path ../squad_dc).Path
+$env:Path = "$base\.tools\go\bin;$base\.tools\cargo\bin;$base\.tools\mingw64\bin;" + $env:Path
+$env:GOPATH = "$base\.tools\gopath"
+$env:GOCACHE = "$base\.tools\gocache"
+$env:GOPROXY = "off"
+$env:CARGO_HOME = "$base\.tools\cargo"
+$env:RUSTUP_HOME = "$base\.tools\rustup"
+$env:CARGO_PROFILE_DEV_DEBUG = "0"
+$env:CARGO_PROFILE_TEST_DEBUG = "0"
+$env:TAURI_CONFIG = '{"identifier":"dev.squadhub.resilience080","productName":"SquadHub Local QA"}'
+$env:HUB_BIN = (Resolve-Path release/QA-dfcf6e8/server/hub.exe).Path
+$env:LIVEKIT_BIN = "$base\.tools\lkwin\livekit-server.exe"
+$env:SQUAD_DESKTOP_BIN = (Resolve-Path release/QA-dfcf6e8/windows/squadhub.exe).Path
+& ./tests/native-smoke.ps1
+node --test --test-concurrency=1 tests/avatars.mjs tests/nicknames.mjs tests/game-status.mjs tests/member-capacity.mjs tests/voice-move.mjs tests/channel-recovery.mjs tests/chat-local.test.mjs tests/direct-chat.mjs tests/offline-inventory.mjs
+```
+
+## 回滚与交接
+
+直接关闭 QA 客户端并使用原版本。master 的 64cc889 和原有未提交文件均保留，未迁移真实用户数据。需要重建旧代码可在主仓库另建工作树 git worktree add --detach ../squad_baseline_64cc889 64cc889。勿在主工作树覆盖 src/screen.ts。测试临时账号和 WebView2 数据位于被忽略的 .tools 子目录，不应随包复制。后续重点为真实耳机回声、混合显卡、Steam/Epic 前台游戏、Mac 运行和签名安装升级演练。
