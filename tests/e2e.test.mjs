@@ -257,11 +257,11 @@ test(
         if (p === b) {
           await p.evaluate(() => { window.dualLayer = true })
           await p.getByRole('button', { name: '720p30', exact: true }).click()
-          await p.getByText(/为弱网观众增加省流层/).click()
+          assert.ok(await p.getByRole('checkbox', { name: /为弱网观众增加省流层/ }).isChecked())
         }
         await p.getByText('选择窗口').click()
         await p.locator('footer').getByText('停止共享').waitFor()
-        await p.locator('.streamQuality').getByText(p === a ? /640×360 · \d+ FPS/ : /1280×720 · \d+ FPS/).waitFor()
+        await p.locator('.streamQuality').getByText(p === a ? /640×360 · \d+ FPS/ : /目标 720p30 · (640×360|1280×720) · \d+ FPS/).waitFor()
         await p.getByRole('button', { name: '小队首页' }).click()
         await p.locator('.stage .overlay').filter({ hasText: '我的预览' }).waitFor({ state: 'attached' })
         assert.equal(await p.locator('.stage .overlay .tabular').count(), 0)
@@ -274,7 +274,7 @@ test(
         if (name === 'West') {
           // SFU auto mode may already be on the lower layer for this viewer.
           await c.waitForFunction(() => document.querySelector('video')?.videoHeight > 0)
-          assert.equal(await toggle.innerText(), '原画 · 自动')
+          assert.equal(await toggle.innerText(), '自动选层')
           await c.locator('.stage').hover()
           await toggle.click()
           assert.equal(await toggle.innerText(), '省流')
@@ -295,7 +295,7 @@ test(
         if (name === 'West') {
           await c.locator('.stage').hover()
           await toggle.click()
-          assert.equal(await toggle.innerText(), '原画 · 自动')
+          assert.equal(await toggle.innerText(), '自动选层')
         }
       }
       await c.getByText('停止观看', { exact: true }).click()

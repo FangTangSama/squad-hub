@@ -9,7 +9,7 @@ import ts from 'typescript'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 test(
-  'Chrome screen tiers survive UDP congestion and recover with hysteresis',
+  'Chrome holds the selected 720p target through uplink congestion and recovers fps',
   { timeout: 225000, skip: process.env.SQUAD_QUALITY !== '1' },
   async (t) => {
     const ip = '127.0.0.1'
@@ -88,8 +88,8 @@ test(
     await page.evaluate(async (voice) => {
       const media = await import('/screen')
       const canvas = document.createElement('canvas')
-      canvas.width = 1299
-      canvas.height = 891
+      canvas.width = 1280
+      canvas.height = 720
       const ctx = canvas.getContext('2d')
       const pattern = document.createElement('canvas')
       pattern.width = 512
@@ -107,7 +107,7 @@ test(
         ctx.drawImage(pattern, (n * 11) % 760, Math.floor(300 + 250 * Math.sin(n++ / 23)))
       }, 33)
       const input = canvas.captureStream(60).getVideoTracks()[0]
-      const stream = new media.Screen(input, { height: 720, fps: 30 }, 'motion', () => {
+      const stream = new media.Screen(input, { height: 720, fps: 30 }, () => {
         window.failed = true
       })
       const a = new RTCPeerConnection({ iceServers: [] }),
@@ -183,7 +183,6 @@ test(
       stream.start(
         () => sender,
         () => {},
-        true,
       )
       let bytes = 0
       window.measure = async () => {
@@ -200,17 +199,18 @@ test(
           audio: audio && { packets: audio.packetsReceived, lost: audio.packetsLost,
             concealed: audio.concealedSamples, samples: audio.totalSamplesReceived, jitter: Math.round(audio.jitter * 1000) },
           frames: decoded?.framesDecoded,
-          tier: stream.quality.current.height,
+          tier: stream.telemetry.target.height,
+          preference: sender.getParameters().degradationPreference,
+          scale: sender.getParameters().encodings[0].scaleResolutionDownBy ?? 1,
           recv: video.videoHeight,
           width: video.videoWidth,
           send: o?.frameHeight,
           fps: o?.framesPerSecond,
-          why: stream.quality.reason,
+          why: stream.telemetry.reason,
           raw: o?.qualityLimitationReason,
           kbps,
           avail: Math.round(pair?.availableOutgoingBitrate / 1000),
           rtt: Math.round(pair?.currentRoundTripTime * 1000),
-          warning: stream.quality.warning,
           failed: !!window.failed,
         }
       }
@@ -225,21 +225,14 @@ test(
       }
     }, voice)
     const rows = []
-    // On the constrained path a lost keyframe can leave the receiver showing its last
-    // decoded frame. Keep the link constrained until it really decodes 360p.
-    // Native encoders round fractional downscales and align chroma to even
-    // dimensions. The source here is deliberately odd (1299 by 891).
-    const near = (height, target) => Math.abs(height - target) <= 2
-    let restored
-    for (let i = 0; i < 160; i++) {
-      limited = i >= 5 && restored == null
+    const restored = 25
+    for (let i = 0; i < 95; i++) {
+      limited = i >= 5 && i < restored
       await sleep(1000)
       const row = await page.evaluate(() => window.measure())
       console.log(i, JSON.stringify(row))
       rows.push(row)
-      if (limited && i >= 24 && row.warning && near(row.recv, 360)) restored = i + 1
-      if (i === 49) assert.ok(restored, 'no 360p frame received over the constrained link')
-      if (restored && i >= restored + 30 && row.tier === 720 && near(row.recv, 720)) break
+      if (i > restored + 15 && rows.slice(-4).every(r => r.fps >= 22 && r.recv === 720)) break
     }
     if (voice) {
       const extra = []
@@ -281,20 +274,11 @@ test(
     assert.ok(rows.every((r) => !r.failed))
     const weak = rows.slice(5, restored)
     assert.ok(weak.some((r) => r.rtt >= 150 && r.avail < 300))
-    const valid = height => [720, 540, 360].some(target => near(height, target))
-    assert.ok(weak.some((r) => near(r.send, 540)))
-    assert.ok(weak.some((r) => r.warning && r.why === 'bandwidth' && near(r.send, 360) && near(r.recv, 360)))
-    assert.ok(rows.every((r) => !r.send || valid(r.send)))
-    for (const [width, height] of sizes) {
-      assert.ok(valid(height))
-      assert.ok(Math.abs(width - (1299 * height) / 891) <= 4)
-    }
-    const changes = rows.flatMap((r, i) => (rows[i - 1]?.tier === r.tier ? [] : [i]))
-    assert.deepEqual(
-      changes.map((i) => rows[i].tier),
-      [720, 540, 360, 540, 720],
-    )
-    assert.ok(changes[2] - changes[1] >= 2 && changes[3] - restored >= 14 && changes[4] - changes[3] >= 14)
-    assert.ok(near(rows.at(-1).recv, 720))
+    assert.ok(weak.some(r => r.raw === 'bandwidth' && (r.fps ?? 0) < 15))
+    assert.ok(rows.every(r => r.tier === 720 && r.scale === 1 && r.preference === 'maintain-resolution'))
+    assert.ok(rows.every(r => !r.send || r.send === 720))
+    assert.deepEqual(sizes.filter(([width, height]) => width !== 1280 || height !== 720), [])
+    assert.ok(rows.at(-1).recv === 720 && rows.at(-1).fps >= 22)
+    assert.ok(rows.at(-1).frames > rows[restored].frames + 100)
   },
 )

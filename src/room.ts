@@ -15,25 +15,9 @@ import { gameTrack } from './audio'
 import { chimes } from './cues'
 import { preference } from './device'
 import { Screen } from './screen'
-import { dimensions, screenAspect, type Priority } from './quality'
+import { streamPresets, receiverLayer } from './quality'
 import type { API } from './files'
 
-export function streamPresets() {
-  if (screenAspect() === 16 / 10) {
-    return [
-      { width: 2560, height: 1600, fps: 60, mbps: 25 },
-      { width: 2560, height: 1600, fps: 30, mbps: 12 },
-      { width: 1920, height: 1200, fps: 60, mbps: 15 },
-      { width: 1280, height: 800, fps: 30, mbps: 4 },
-    ]
-  }
-  return [
-    { width: 2560, height: 1440, fps: 60, mbps: 25 },
-    { width: 2560, height: 1440, fps: 30, mbps: 12 },
-    { width: 1920, height: 1080, fps: 60, mbps: 15 },
-    { width: 1280, height: 720, fps: 30, mbps: 4 },
-  ]
-}
 export const presets = streamPresets()
 export type StreamCodec = 'h264' | 'av1' | 'vp9'
 export function storedCodec(): StreamCodec {
@@ -62,17 +46,8 @@ export class Voice {
   private screen?: Screen
   shareAudioPid = 0
   audioSwitching = false
-  priority: Priority = preference('squadhub.priority') === 'detail' ? 'detail' : 'motion'
-  get quality() {
-    return this.screen?.quality
-  }
   get telemetry() {
     return this.screen?.telemetry
-  }
-  setPriority(priority: Priority) {
-    this.priority = priority
-    preference('squadhub.priority', priority)
-    this.refresh()
   }
   private nativeStop?: () => void
   private playback = new Map<string, HTMLMediaElement>()
@@ -132,6 +107,7 @@ export class Voice {
           this.mix()
         }
         if (!this.needsTrack(pub, p)) pub.setSubscribed(false)
+        else this.applyWatchQuality(pub)
         refresh()
       })
       .on(RoomEvent.TrackUnsubscribed, (track, pub) => {
@@ -184,7 +160,12 @@ export class Voice {
   private sync(pub: RemoteTrackPublication, p: RemoteParticipant) {
     const need = this.needsTrack(pub, p)
     pub.setSubscribed(need)
-    if (need && pub.source === ScreenShare && this.hasLowLayer(pub)) {
+    if (need) this.applyWatchQuality(pub)
+  }
+  // HIGH is a ceiling. LiveKit's SFU uses each subscriber's own downlink
+  // estimate to choose and recover layers. Never change the producer here.
+  private applyWatchQuality(pub: RemoteTrackPublication) {
+    if (this.hasLowLayer(pub)) {
       pub.setVideoQuality(this.watchQuality === 'low' ? VideoQuality.LOW : VideoQuality.HIGH)
     }
   }
@@ -202,7 +183,7 @@ export class Voice {
     if (!this.canChooseLayer || this.watchQuality === mode) return
     this.watchQuality = mode
     const pub = this.room.remoteParticipants.get(this.watching)?.getTrackPublication(ScreenShare)
-    if (pub) pub.setVideoQuality(mode === 'low' ? VideoQuality.LOW : VideoQuality.HIGH)
+    if (pub) this.applyWatchQuality(pub)
     this.refresh()
   }
   pauseVideo(paused: boolean) {
@@ -329,18 +310,16 @@ export class Voice {
     withSound: boolean,
     mbps: number,
     pid = 0,
-    lowLayerFallback = false,
+    lowLayerFallback = true,
     codec: StreamCodec = storedCodec(),
-    adaptive = false,
   ) {
     if (this.capturing || this.sharing || this.closed || this.listenOnly) return
     if (!navigator.mediaDevices?.getDisplayMedia)
       throw Error('当前 WebView 不提供屏幕采集，请使用桌面 Chrome 或 Edge 打开小队地址')
     this.capturing = true
-    const list = streamPresets()
-    const chosen = list[index] ?? list[0]
+    // Use the same preset list as the UI even if the window moved across displays.
+    const chosen = presets[index] ?? presets[0]
     const { width, height, fps } = chosen
-    const aspect = screenAspect()
     const physicalH =
       typeof window !== 'undefined' && window.screen?.height
         ? Math.round(window.screen.height * (window.devicePixelRatio || 1))
@@ -383,25 +362,23 @@ export class Voice {
       const blocked = !pid && surface !== 'browser' && !(restrict && settings?.restrictOwnAudio === true)
       const allowSound = !pid && withSound && sound && !blocked
       if (!allowSound) sound?.stop()
-      const screen = new Screen(video, chosen, this.priority, () => void this.stopShare())
+      const screen = new Screen(video, chosen, () => void this.stopShare())
       this.screen = screen
-      const lowHeight = screen.targetSize.height >= 1080 ? 540 : 360
-      const lowSize = dimensions(aspect, 1, lowHeight, aspect)
-      const lowLayer = new VideoPreset(lowSize.width, lowSize.height, 1_500_000, 30)
-      const multi = lowLayerFallback && screen.targetSize.height > lowHeight
+      const low = lowLayerFallback && receiverLayer(screen.targetSize, mbps)
       await this.room.localParticipant.publishTrack(screen.track, {
         source: ScreenShare,
         videoCodec: codec as VideoCodec,
-        simulcast: multi,
+        simulcast: !!low,
         backupCodec: false,
         degradationPreference: 'maintain-resolution',
         screenShareEncoding: { maxBitrate: mbps * 1e6, maxFramerate: fps },
-        ...(multi ? { screenShareSimulcastLayers: [lowLayer] } : {}),
+        ...(low ? {
+          screenShareSimulcastLayers: [new VideoPreset(low.width, low.height, low.bitrate, low.fps)],
+        } : {}),
       })
       screen.start(
         () => this.room.localParticipant.getTrackPublication(ScreenShare)?.videoTrack?.sender,
         this.refresh,
-        adaptive,
       )
       if (pid && withSound && video.readyState === 'live') {
         await this.switchShareAudio(pid)

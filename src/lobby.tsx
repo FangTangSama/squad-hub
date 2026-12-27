@@ -100,11 +100,11 @@ export function Player({ v }: { v: Voice }) {
             title={
               v.watchQuality === 'low'
                 ? '已限制为低画质层，点击恢复自动选择'
-                : '自动选择画质，点击限制为低画质层'
+                : '按你的下行带宽自动选层，点击仅为自己开启省流'
             }
             onClick={() => v.setWatchQuality(v.watchQuality === 'low' ? 'auto' : 'low')}
           >
-            {v.watchQuality === 'low' ? '省流' : '原画 · 自动'}
+            {v.watchQuality === 'low' ? '省流' : '自动选层'}
           </button>
         )}
         <button title={full ? '退出全屏' : '全屏'} onClick={fullscreen}>

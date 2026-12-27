@@ -105,8 +105,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     [quality, setQuality] = useState(0),
     [rate, setRate] = useState(25),
     [sound, setSound] = useState(true),
-    [simulcast, setSimulcast] = useState(false),
-    [adaptive, setAdaptive] = useState(false),
+    [simulcast, setSimulcast] = useState(true),
     [codec, setCodec] = useState<StreamCodec>(storedCodec)
   const [to, setTo] = useState(others[0] ?? '')
   const fileList = useFileList(session, tab === 'files')
@@ -503,7 +502,9 @@ function Hub({ session, leave, forget, notice }: HubProps) {
           >
             <Radio />
             <b className="tabular">
-              我的直播 · {streamTelemetry.width}×{streamTelemetry.height} · {streamTelemetry.fps} FPS
+              目标 {streamTelemetry.target.height}p{streamTelemetry.target.fps} · {streamTelemetry.height
+                ? <>{streamTelemetry.width}×{streamTelemetry.height} · {streamTelemetry.fps} FPS</>
+                : '等待发送'}
             </b>
             <span className="tabular">
               {streamTelemetry.mbps > 0 ? streamTelemetry.mbps.toFixed(1) + ' Mbps' : '等待码率数据'}
@@ -709,7 +710,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
       {dialog === 'share' && (
         <Modal title="共享画面" close={close}>
           <p>
-            所选画质为上限。上行带宽或编码能力持续不足时自动降低画质，恢复稳定后逐级升回。
+            按所选分辨率推流。上行或编码吃紧时优先降帧、降低码率，恢复后尽量回到目标帧率。实际清晰度受共享窗口、设备和带宽限制。
           </p>
           <div className="choices">
             {presets.map((p, i) => (
@@ -760,18 +761,11 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             同时分享声音
           </label>
           <label className="check">
-            <input type="checkbox" checked={adaptive} onChange={(e) => setAdaptive(e.target.checked)} />
-            <span>
-              <Check />
-            </span>
-            上行或编码吃紧时自动降低帧率或分辨率，稳定后逐档恢复
-          </label>
-          <label className="check">
             <input type="checkbox" checked={simulcast} onChange={(e) => setSimulcast(e.target.checked)} />
             <span>
               <Check />
             </span>
-            为弱网观众增加省流层（最高 540p，需编码器支持，会增加上行负载）
+            为弱网观众增加省流层（按各自网络自动切换，最高 540p，需设备和服务器支持，会增加上行负载）
           </label>
           {windows && sound && (
             <label className="line">
@@ -807,7 +801,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
             onClick={() => {
               close()
               if (session.videoLimited) return notice('服务端繁忙，暂不新开视频')
-              void v.share(quality, sound, rate, pid, simulcast, codec, adaptive).catch((e) => notice(message(e)))
+              void v.share(quality, sound, rate, pid, simulcast, codec).catch((e) => notice(message(e)))
             }}
           >
             选择窗口

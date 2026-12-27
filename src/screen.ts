@@ -1,16 +1,7 @@
-import {
-  dimensions,
-  ladder,
-  Quality,
-  readStats,
-  sample,
-  screenAspect,
-  type Limit,
-  type Priority,
-  type Tier,
-} from './quality'
+import { dimensions, readStats, sample, screenAspect, type Limit, type Tier } from './quality'
 
 export type StreamTelemetry = {
+  target: Tier
   width: number
   height: number
   fps: number
@@ -30,7 +21,6 @@ function isHardwareEncoder(impl?: string): boolean | null {
 
 export class Screen {
   readonly track: MediaStreamTrack
-  readonly quality: Quality
   readonly preferredAspect: number
   readonly targetSize: { width: number; height: number }
   telemetry: StreamTelemetry
@@ -39,25 +29,19 @@ export class Screen {
   constructor(
     private source: MediaStreamTrack,
     preset: Tier,
-    priority: Priority,
     ended: () => void,
   ) {
     const settings = source.getSettings()
     this.preferredAspect = screenAspect()
-    const sourceMaxFps = source.getCapabilities?.().frameRate?.max
-    const effectivePreset: Tier =
-      sourceMaxFps != null && sourceMaxFps < preset.fps * 0.8
-        ? { height: preset.height, fps: 30 }
-        : preset
-    this.quality = new Quality(ladder(effectivePreset, priority, settings.height), sourceMaxFps)
     this.targetSize = {
-      width: settings.width || dimensions(this.preferredAspect, 1, effectivePreset.height, this.preferredAspect).width,
-      height: settings.height || effectivePreset.height,
+      width: settings.width || dimensions(this.preferredAspect, 1, preset.height, this.preferredAspect).width,
+      height: settings.height || preset.height,
     }
     this.telemetry = {
-      width: this.targetSize.width,
-      height: this.targetSize.height,
-      fps: effectivePreset.fps,
+      target: preset,
+      width: 0,
+      height: 0,
+      fps: 0,
       mbps: 0,
       reason: 'none',
       encoder: '',
@@ -70,31 +54,11 @@ export class Screen {
     this.track.contentHint = 'motion'
     source.addEventListener('ended', ended, { signal: this.stop.signal })
   }
-  // Scale in the WebRTC encoder. Keep the original capture, audio, codec and
-  // negotiated bitrate ceiling intact. Never upscale a small shared window.
-  private async constrain(sender: RTCRtpSender, height: number) {
-    const params = sender.getParameters()
-    const layers = params.encodings
-    if (!layers.length) return false
-    const tier = this.quality.current
-    const top = layers[layers.length - 1]
-    const lowScale = layers.length > 1 ? layers[layers.length - 2].scaleResolutionDownBy : undefined
-    // Keep the publisher's low layer distinct. Fractional scaling is rounded
-    // down by some encoders even when the quotient is an exact integer.
-    const scale = Math.max(1, Math.min(lowScale ? lowScale / 1.2 : Infinity, height / (tier.height + 0.01)))
-    if (top.scaleResolutionDownBy !== scale || top.maxFramerate !== tier.fps) {
-      top.scaleResolutionDownBy = scale
-      top.maxFramerate = tier.fps
-      await sender.setParameters(params)
-    }
-    return true
-  }
-  start(sender: () => RTCRtpSender | undefined, refresh: () => void, adaptive = false) {
+  // Stats are read-only. The encoder owns pacing and frame dropping under
+  // maintain-resolution. No frame queue, renegotiation or tier changes here.
+  start(sender: () => RTCRtpSender | undefined, refresh: () => void) {
     if (this.stop.signal.aborted) return
     let prev: ReturnType<typeof readStats>
-    let applied: RTCRtpSender | undefined
-    let lastHeight = 0
-    let settling = 0
     const tick = async () => {
       const current = sender()
       try {
@@ -102,38 +66,15 @@ export class Screen {
         if (this.stop.signal.aborted) return
         const s = sample(prev, stats)
         prev = stats
-        let probing = false
-        if (adaptive) {
-          const previous = this.quality.index
-          // After a resolution increase the encoder sends a keyframe and GCC
-          // probes again. Don't count those transient limits as a new collapse.
-          probing = settling > 0 && s?.reason !== 'cpu' && (s?.available ?? 0) >= 500_000
-          settling = probing ? settling - 1 : 0
-          const changed = this.quality.observe(current === applied && !probing ? s : undefined)
-          const height = this.source.getSettings().height || this.targetSize.height
-          if (current && (changed || current !== applied || height !== lastHeight)) {
-            try {
-              if (!(await this.constrain(current, height))) throw Error('encoder unavailable')
-              applied = current
-              lastHeight = height
-              if (this.quality.index < previous) settling = 8
-            } catch {
-              // Renegotiation can invalidate the parameters. Retry on the next sample.
-              this.quality.index = previous
-              this.quality.reset()
-              applied = undefined
-            }
-          }
-          if (this.stop.signal.aborted) return
-        }
         if (s && stats) {
           const encoder = stats.encoder ?? ''
           this.telemetry = {
-            width: stats.width || this.targetSize.width,
-            height: stats.height || this.targetSize.height,
+            target: this.telemetry.target,
+            width: stats.width || 0,
+            height: stats.height || 0,
             fps: Math.round(s.fps),
             mbps: s.bitrate / 1e6,
-            reason: !adaptive || probing ? s.reason : this.quality.reason,
+            reason: s.reason,
             encoder,
             hardware: isHardwareEncoder(encoder),
           }

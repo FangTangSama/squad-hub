@@ -47,12 +47,12 @@ try {
   [void](Find-SquadControl Button '开麦*')
   'Native isolated login and muted join passed'
   (Find-SquadControl Button '共享画面*').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-  $adaptive = (Find-SquadControl CheckBox '*上行或编码*').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-  if ($adaptive.Current.ToggleState -ne 'Off') { throw 'Expected fixed capture' }
-  $adaptive.Toggle()
+  $layer = (Find-SquadControl CheckBox '*为弱网观众增加省流层*').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+  if ($layer.Current.ToggleState -ne 'On') { throw 'Expected per-viewer layer by default' }
+  $layer.Toggle()
   Start-Sleep -Milliseconds 500
-  if ($adaptive.Current.ToggleState -ne 'On') { throw 'Cannot enable adaptation' }
-  'Native default and adaptive toggle passed'
+  if ($layer.Current.ToggleState -ne 'Off') { throw 'Cannot opt out of simulcast' }
+  'Native default and viewer layer toggle passed'
   Close-SquadTestClient
   Start-Sleep -Seconds 2
   $client = Start-SquadTestClient
