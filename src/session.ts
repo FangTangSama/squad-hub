@@ -519,14 +519,31 @@ export class Session {
     this.presence = this.current && !this.current.private ? this.current.id : ''
     if (this.online) void this.bus.localParticipant.setAttributes({ voice: this.presence }).catch(() => {})
   }
-  async start(room = 'lobby') {
+  async start(room = 'lobby', cancel?: AbortSignal) {
+    let closing: Promise<void> | undefined
+    const abort = () => { closing = this.dispose() }
+    cancel?.throwIfAborted()
+    cancel?.addEventListener('abort', abort, { once: true })
+    try {
+      await this.connect(room)
+      cancel?.throwIfAborted()
+    } finally {
+      cancel?.removeEventListener('abort', abort)
+      if (closing) await closing
+    }
+  }
+  private async connect(room: string) {
     if (!this.profile.busToken) throw Error('请先将小队服务器升级到 0.3.0')
-    this.directory(await this.api.json<Directory>(''))
+    const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(15000)])
+    const directory = await this.api.json<Directory>('', 'GET', undefined, signal)
+    signal.throwIfAborted()
+    this.directory(directory)
     await this.bus.connect(this.ws, this.profile.busToken, { autoSubscribe: false })
     if (this.closed) throw Error('连接已关闭')
     if (room) await this.move(room, room === 'lobby' ? this.profile.token : undefined)
     if (this.closed) throw Error('连接已关闭')
     await this.keys.start()
+    this.stop.signal.throwIfAborted()
     if (this.autoGames) {
       try {
         await this.configureGames(true, this.games)
@@ -534,6 +551,7 @@ export class Session {
         this.notice('游戏识别未启用 · ' + message(e))
       }
     }
+    this.stop.signal.throwIfAborted()
     this.syncing = false
     void this.poll()
     window.addEventListener('online', this.retryChannels, { signal: this.stop.signal })
@@ -706,6 +724,8 @@ export class Session {
           ? await this.api.json<{ token: string; version: number; listenOnly: boolean }>(
               '/' + id + '/join' + (command ? '?move=' + encodeURIComponent(command.id) : ''),
               'POST',
+              undefined,
+              AbortSignal.any([this.stop.signal, AbortSignal.timeout(15000)]),
             )
           : undefined
       if (this.closed || (command && !this.inSource(command))) return false

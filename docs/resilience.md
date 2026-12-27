@@ -66,3 +66,9 @@ node --test --test-concurrency=1 tests/avatars.mjs tests/nicknames.mjs tests/gam
 
 - 随后均单独运行 node --test tests/member-capacity.mjs。Chrome 内置模拟摄像头与默认渲染组合再次超时（.tools/capacity-default.log，34552.6149 ms），诊断显示超时时两页均没有 video 元素（.tools/capacity-diag.log），无法确认具体根因。只设置 SQUAD_SOFTWARE_CAMERA=1 后两次通过（.tools/capacity-software.log 21445.2383 ms，.tools/capacity-final.log 22185.8895 ms）。只设置 SQUAD_CANVAS_CAMERA=1，保留默认渲染并使用合成 640×360 画布作为摄像头，pass 1, fail 0, duration_ms 23700.1304（.tools/capacity-canvas.log）。两个开关均仅影响测试。未验证真实摄像头、多机或 16 人负载。
 - 当前分支状态以 git status -sb、git log -10 --oneline 为准。dfcf6e8 后仅涉及测试与文档。恢复工作可在新 PowerShell 进程中使用上面环境变量；Git 位于用户目录下 .cache/codex-runtimes/codex-primary-runtime/dependencies/native/git/cmd/git.exe。提交使用进程级 git -c user.name=Codex -c user.email=codex@localhost commit，未修改 Git 配置。下一步优先在另一台 Windows 物理摄像头环境复核首次出帧和实际音频切换取消，之后进行 Mac 启动与隔离升级验收。
+
+## 第二轮 · 可取消的登录和重连
+- 续接 dev/resilience-080 的 0cbe054，已复核 QA-dfcf6e8 四个 SHA256 与原 master 64cc889、原 screen.ts。文件和进程仅使用本机隔离目录。
+- 基线 node --test tests/connect-cancel.mjs 在等待“取消连接”时超时（.tools/connect-before.log）。手动登录和已保存登录新增取消，维护重连取消传递至 join、频道、语音及重试等待。凭据写入阶段不提供取消。保留同账号被顶下线时不自动抢回的规则。
+- npm.cmd run build → built in 3.03s。server 下 go build -o ../.tools/hub2.exe .，设置 HUB_BIN 为该绝对路径，LIVEKIT_BIN 同上。node --test tests/connect-cancel.mjs → pass 1, fail 0, skipped 0, duration_ms 19349.9156（.tools/connect-after.log）。本机 Chrome 真实登录入口，模拟维护 boot 切换，挂起 API 后用户取消，正常恢复时关麦且保留文字草稿。
+- 下一项为离线文件分块回执丢失后的安全续传，继续使用临时成员和回环 Hub。

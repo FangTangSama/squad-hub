@@ -477,6 +477,17 @@ input:focus-visible:not(.entry input) {
   padding: 20px;
   text-align: center;
 }
+.cancelConnect {
+  display: block;
+  margin: 12px auto 0;
+  padding: 8px 16px;
+  border-radius: 8px;
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent-text) 9%, transparent);
+}
+.cancelConnect:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--accent-text) 18%, transparent);
+}
 .loading .spin {
   color: var(--accent-text);
   width: 30px;

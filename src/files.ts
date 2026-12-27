@@ -94,8 +94,10 @@ export class API {
     if (!r.ok) throw new RequestError(r.status, (await r.text()).slice(0, 160) || '请求失败 ' + r.status)
     return r
   }
-  async join(): Promise<Profile> {
-    return (await this.request('/api/join', 'POST', {}, undefined, AbortSignal.timeout(15000))).json()
+  async join(cancel?: AbortSignal): Promise<Profile> {
+    const timeout = AbortSignal.timeout(15000)
+    const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout
+    return (await this.request('/api/join', 'POST', {}, undefined, signal)).json()
   }
   async maintenance(signal: AbortSignal): Promise<Maintenance> {
     return (await this.request('/api/maintenance', 'GET', {}, undefined, signal)).json()

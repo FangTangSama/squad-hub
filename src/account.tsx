@@ -3,7 +3,7 @@ import { ArrowRight, Eye, EyeOff, KeyRound, Link2, LoaderCircle, MicOff, X, Chec
 import { desktop } from './room'
 import { Session } from './session'
 export type { Session } from './session'
-import { API, message, pause, RequestError } from './files'
+import { API, message, RequestError } from './files'
 import { saveLogin, getLogin, forgetLogin, type Login } from './device'
 import { chimes } from './cues'
 import { Avatar, Mark, World } from './art'
@@ -16,14 +16,29 @@ export type HubProps = {
   notice: (s: string) => void
 }
 
+function retryDelay(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = window.setTimeout(finish, 1300)
+    if (signal.aborted) finish()
+    else signal.addEventListener('abort', finish, { once: true })
+  })
+}
+
 function SignIn({
   saved,
+  connecting,
   busy,
   error,
   enter,
   forget,
 }: {
   saved?: Login
+  connecting?: AbortController
   busy: boolean
   error: string
   enter: (url: string, key: string, remember: boolean) => Promise<void>
@@ -76,6 +91,11 @@ function SignIn({
             <LoaderCircle className="spin" />
             <h2>正在连接小队…</h2>
             <p>{saved?.user}</p>
+            {connecting && (
+              <button className="cancelConnect" type="button" onClick={() => connecting.abort()}>
+                取消连接
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -155,6 +175,11 @@ function SignIn({
               {busy ? '正在连接…' : quick ? '重新加入' : '加入小队'}
               {busy ? <LoaderCircle className="spin" /> : <ArrowRight />}
             </button>
+            {connecting && (
+              <button className="cancelConnect" type="button" onClick={() => connecting.abort()}>
+                取消连接
+              </button>
+            )}
             <div className="footnote">
               <MicOff /> 加入时默认关闭麦克风
             </div>
@@ -193,6 +218,7 @@ function SignIn({
 
 export function Account({ children }: { children: (props: HubProps) => ReactNode }) {
   const [session, setSession] = useState<Session>()
+  const [connecting, setConnecting] = useState<AbortController>()
   const [resuming, setResuming] = useState<AbortController>()
   const updates = useWindowsUpdate(session)
   const [saved, setSaved] = useState<Login>()
@@ -215,14 +241,20 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
   async function enter(url: string, key: string, remember: boolean, restoring = false) {
     setBusy(true)
     setError('')
+    const ctrl = new AbortController()
+    setConnecting(ctrl)
     let current: Session | undefined
     try {
       const api = new API(url, key)
       updates.select(api.base)
-      const profile = await api.join()
+      const profile = await api.join(ctrl.signal)
       if (!(await updates.allowed(profile.minClient))) return
+      ctrl.signal.throwIfAborted()
       current = new Session(api, profile, () => tick((n) => n + 1), notice)
-      await current.start()
+      await current.start('lobby', ctrl.signal)
+      ctrl.signal.throwIfAborted()
+      // Once connected, let the local credential write finish atomically.
+      setConnecting(undefined)
       if (current.closed) throw Error('连接已关闭')
       let remembered = remember
       if (remember && !restoring) {
@@ -247,6 +279,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
       setSession(current)
     } catch (e) {
       await current?.dispose()
+      if (ctrl.signal.aborted) return
       if (e instanceof RequestError && e.status === 401) {
         if (restoring || (saved?.server === url && saved.key === key)) {
           await clear().catch(() => setSaved(undefined))
@@ -259,6 +292,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
             : message(e),
         )
     } finally {
+      setConnecting(undefined)
       setBusy(false)
     }
   }
@@ -282,15 +316,16 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
           const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(4000)])
           const status = await api.maintenance(signal)
           if (status.boot !== previous.profile.boot && !status.applying) {
-            const profile = await api.join()
+            const profile = await api.join(ctrl.signal)
             ctrl.signal.throwIfAborted()
             if (profile.user !== previous.profile.user) throw Error('成员已变更，请重新加入')
             if (!(await updates.allowed(profile.minClient))) return
+            ctrl.signal.throwIfAborted()
             next = new Session(api, profile, () => tick((n) => n + 1), notice)
             next.remembered = previous.remembered
             next.drafts = previous.drafts
             next.mediaDrafts = previous.mediaDrafts
-            await next.start(room)
+            await next.start(room, ctrl.signal)
             ctrl.signal.throwIfAborted()
             if (next.closed) throw Error('小队连接已断开')
             next.onRestart = resume
@@ -303,7 +338,7 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
         } catch (e) {
           if (next || ctrl.signal.aborted || (e instanceof RequestError && e.status === 401)) throw e
         }
-        await pause(1300)
+        await retryDelay(ctrl.signal)
       }
       if (!ctrl.signal.aborted) setError('小队连接已断开，请重新加入。')
     } catch {
@@ -362,13 +397,13 @@ export function Account({ children }: { children: (props: HubProps) => ReactNode
               <LoaderCircle className="spin" />
               <h2>正在重新连接小队…</h2>
               <p>恢复语音时会保持关麦，直播不会自动重开。</p>
-              <button onClick={() => resuming.abort()}>取消重连</button>
+              <button className="cancelConnect" onClick={() => resuming.abort()}>取消重连</button>
             </div>
           </main>
         ) : session ? (
           children({ session, leave, forget, notice })
         ) : (
-          <SignIn {...{ saved, busy, error, enter, forget }} />
+          <SignIn {...{ saved, connecting, busy, error, enter, forget }} />
         )}
       </div>
       {updates.installing && (
