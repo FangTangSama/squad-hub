@@ -88,6 +88,7 @@ func (h *hub) readMessages(w http.ResponseWriter, r *http.Request, user string) 
 }
 
 type chatInput struct {
+	Sticker  bool   `json:"sticker,omitempty"`
 	Text     string `json:"text"`
 	Reply    int64  `json:"reply"`
 	Emoji    string `json:"emoji"`

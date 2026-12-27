@@ -148,6 +148,21 @@ func (h *hub) uploadChatMedia(w http.ResponseWriter, r *http.Request, user strin
 	if strings.HasPrefix(a.Mime, "image/") {
 		limit = imageLimit
 	}
+	var content io.Reader = io.MultiReader(bytes.NewReader(head), part)
+	if in.Sticker {
+		data, readErr := io.ReadAll(io.LimitReader(content, stickerLimit+1))
+		if len(data) > stickerLimit {
+			http.Error(w, "表情最大 160 KiB", 413)
+			return
+		}
+		if readErr != nil || a.Mime != "image/png" || !validSticker(data) {
+			http.Error(w, "表情须为最长边不超过 320 像素的静态 PNG", 415)
+			return
+		}
+		content = bytes.NewReader(data)
+		limit = stickerLimit
+		a.Duration = 0
+	}
 	f, err := os.OpenFile(filepath.Join(h.Storage, a.object), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		http.Error(w, "存储盘不可写", 507)
@@ -159,7 +174,7 @@ func (h *hub) uploadChatMedia(w http.ResponseWriter, r *http.Request, user strin
 			h.removeChatPoster(a.poster)
 		}
 	}()
-	a.Size, err = io.Copy(f, io.LimitReader(io.MultiReader(bytes.NewReader(head), part), limit+1))
+	a.Size, err = io.Copy(f, io.LimitReader(content, limit+1))
 	if err == nil && a.Size <= limit {
 		err = f.Sync()
 	}
