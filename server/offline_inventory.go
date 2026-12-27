@@ -39,8 +39,23 @@ func (h *hub) offlineInventory(w http.ResponseWriter, r *http.Request, user stri
 		http.Error(w, "只有现任房主可以查看离线文件清单", 403)
 		return
 	}
-	var before int64
-	if raw := r.URL.Query().Get("before"); r.URL.Query().Has("before") {
+	params := r.URL.Query()
+	order := params.Get("order")
+	if order != "" && order != "size" {
+		http.Error(w, "无效的排序方式", 400)
+		return
+	}
+	var before, size int64
+	if raw := params.Get("before"); params.Has("before") {
+		if order == "size" {
+			prefix, tail, ok := strings.Cut(raw, ".")
+			n, err := strconv.ParseInt(prefix, 10, 64)
+			if !ok || err != nil || n < 0 {
+				http.Error(w, "无效的分页游标", 400)
+				return
+			}
+			size, raw = n, tail
+		}
 		var err error
 		before, err = strconv.ParseInt(raw, 10, 64)
 		if err != nil || before <= 0 {
@@ -73,11 +88,19 @@ func (h *hub) offlineInventory(w http.ResponseWriter, r *http.Request, user stri
 	}
 	q := `SELECT rowid,id,name,bytes,created FROM files WHERE ready=1`
 	args := []any{}
-	if before != 0 {
+	// Use a deterministic tie-breaker for equal sizes. Never expose a blob ID.
+	sortBy := "rowid DESC"
+	if order == "size" {
+		sortBy = "bytes DESC, rowid DESC"
+		if before != 0 {
+			q += " AND (bytes,rowid) < (?,?)"
+			args = append(args, size, before)
+		}
+	} else if before != 0 {
 		q += " AND rowid < ?"
 		args = append(args, before)
 	}
-	rows, err := tx.QueryContext(ctx, q+" ORDER BY rowid DESC LIMIT ?", append(args, inventoryPage+1)...)
+	rows, err := tx.QueryContext(ctx, q+" ORDER BY "+sortBy+" LIMIT ?", append(args, inventoryPage+1)...)
 	if err != nil {
 		http.Error(w, "读取离线文件清单失败", 503)
 		return
@@ -108,7 +131,11 @@ func (h *hub) offlineInventory(w http.ResponseWriter, r *http.Request, user stri
 	var next string
 	if len(files) > inventoryPage {
 		files = files[:inventoryPage]
-		next = strconv.FormatInt(files[len(files)-1].row, 10)
+		last := files[len(files)-1]
+		next = strconv.FormatInt(last.row, 10)
+		if order == "size" {
+			next = strconv.FormatInt(last.Bytes, 10) + "." + next
+		}
 	}
 	mounted := h.available()
 	for i := range files {
@@ -128,7 +155,7 @@ func (h *hub) offlineInventory(w http.ResponseWriter, r *http.Request, user stri
 		http.Error(w, "房主权限已变更", 403)
 		return
 	}
-	respond(w, map[string]any{"files": files, "summary": summary, "next": next, "storage": mounted})
+	respond(w, map[string]any{"files": files, "summary": summary, "next": next, "storage": mounted, "order": order, "sizeOrder": true})
 }
 
 // Only inspect authenticated blob IDs in the expected storage volume. No

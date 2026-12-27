@@ -69,6 +69,25 @@ func TestOfflineInventory(t *testing.T) {
 	if len(last) != 4 || last[0].Name != "fake-3.bin" || field[string](t, body, "next") != "" || !strings.Contains(string(body), `"summary":null`) {
 		t.Fatal("unstable cursor or recomputed aggregate")
 	}
+	x.call(403, "West", "GET", "offline-inventory?order=size", "")
+	x.call(400, "North", "GET", "offline-inventory?order=other", "")
+	const bySize = "offline-inventory?order=size"
+	for _, cursor := range []string{"20", "-1.2", "2.0", "0.1.2", "9223372036854775808.1"} {
+		x.call(400, "North", "GET", bySize+"&before="+cursor, "")
+	}
+	add(26, 0, 1, "present")
+	body = x.call(200, "North", "GET", bySize, "")
+	sorted := field[[]inventoryFile](t, body, "files")
+	cursor := field[string](t, body, "next")
+	if len(sorted) != 20 || sorted[0].Name != "fake-25.bin" || sorted[19].Name != "fake-2.bin" || !strings.HasPrefix(cursor, "2.") || !field[bool](t, body, "sizeOrder") {
+		t.Fatal("wrong size order or cursor")
+	}
+	add(27, 4, 1, "present")
+	body = x.call(200, "North", "GET", bySize+"&before="+cursor, "")
+	rest := field[[]inventoryFile](t, body, "files")
+	if len(rest) != 6 || rest[0].Name != "fake-1.bin" || rest[1].Name != "fake-0.bin" || rest[5].Bytes != 0 || field[string](t, body, "next") != "" {
+		t.Fatal("size pagination skipped or repeated rows")
+	}
 	x.Storage = t.TempDir()
 	body = x.call(200, "North", "GET", "offline-inventory", "")
 	if field[bool](t, body, "storage") || field[[]inventoryFile](t, body, "files")[0].State != "unknown" {
