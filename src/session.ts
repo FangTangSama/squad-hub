@@ -63,6 +63,17 @@ export class Session {
   remembered = false
   switching = false
   installing = false
+  // Covers preparation, save dialogs and peer invitations, even on old hubs
+  // without transfer leases. Only the two edges should rerender Account.
+  fileBusy = false
+  markFileBusy() {
+    if (this.fileBusy || this.closed) return
+    this.fileBusy = true
+    this.refresh()
+  }
+  get filesBlocked() {
+    return this.fileBusy || this.installing || this.closed
+  }
   closed = false
   syncing = true
   updateAvailable = false
@@ -382,6 +393,7 @@ export class Session {
     return this.bus.state === ConnectionState.Connected
   }
   async beginTransfer() {
+    if (this.installing) throw Error('客户端正在更新，请稍后传输')
     if (!this.profile.boot) return // server before 0.4.1
     if (!this.online || this.closed) throw Error('小队正在重连，请稍后传输')
     const path = '/api/transfers/' + crypto.randomUUID() + '?sid=' + encodeURIComponent(this.bus.localParticipant.sid)
@@ -409,6 +421,10 @@ export class Session {
   endTransfer() {
     if (this.transfer) void this.releaseTransfer(this.transfer)
     this.transfer = ''
+    if (this.fileBusy) {
+      this.fileBusy = false
+      if (!this.closed) this.refresh()
+    }
   }
   private pref(id: string) {
     return 'squadhub.seen.' + JSON.stringify([this.api.base, this.profile.user, id])

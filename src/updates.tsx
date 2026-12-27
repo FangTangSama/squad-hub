@@ -59,9 +59,14 @@ export function useWindowsUpdate(session?: Session) {
       clearInterval(timer)
     }
   }, [base])
-  const connected = !!(session?.voiceId || session?.switching || session?.voice.sharing)
+  function restartBlock() {
+    if (session?.fileBusy) return '请先完成或取消文件传输'
+    if (session?.voiceId || session?.switching || session?.voice.sharing) return '请先挂断语音并停止直播'
+    return ''
+  }
+  const blocked = restartBlock()
   async function install() {
-    if (connected || !latest || running.current) return
+    if (restartBlock() || !latest || running.current) return
     running.current = true
     serial.current++
     if (session) session.installing = true
@@ -77,7 +82,7 @@ export function useWindowsUpdate(session?: Session) {
       setInstalling(false)
     }
   }
-  return { select, allowed, check, install, installed, latest, minimum, status, installing, connected }
+  return { select, allowed, check, install, installed, latest, minimum, status, installing, blocked }
 }
 
 export const UpdateContext = createContext<ReturnType<typeof useWindowsUpdate> | null>(null)
@@ -223,11 +228,11 @@ export function ClientUpdate({ settings = false }: { settings?: boolean }) {
       {u.minimum && <strong>必须更新至 {u.minimum} 或更高版本</strong>}
       {settings && <span>Windows 客户端 {u.installed}</span>}
       {ready && (
-        <button disabled={u.installing || u.connected} onClick={() => void u.install()} type="button">
+        <button disabled={u.installing || !!u.blocked} onClick={() => void u.install()} type="button">
           {u.installing ? '正在更新…' : '下载安装 ' + u.latest + ' 并重启'}
         </button>
       )}
-      {ready && u.connected && <span>请先挂断语音并停止直播</span>}
+      {ready && u.blocked && <span role="status">{u.blocked}</span>}
       {(settings || !ready || u.status) && (
         <button disabled={u.installing} type="button" onClick={() => void u.check(true)}>
           检查更新

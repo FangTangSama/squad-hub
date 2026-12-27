@@ -6,10 +6,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 
+const transferSmoke = process.env.SQUAD_TRANSFER_SMOKE === '1'
 const lk = process.env.LIVEKIT_BIN,
   hub = process.env.HUB_BIN
 test(
-  'local SFU, files, participant controls, sound settings and remembered login',
+  transferSmoke
+    ? 'two peers resume direct delivery and then send offline without video'
+    : 'local SFU, files, participant controls, sound settings and remembered login',
   { skip: !lk || !hub, timeout: 260000 },
   async (t) => {
     const dir = mkdtempSync(resolve('.tools', 'test-'))
@@ -204,6 +207,10 @@ test(
       await a.getByText('离线文件已送达服务器').click()
       await a.screenshot({ path: '.tools/files.png', animations: 'disabled' })
       console.log('offline delivery verified')
+      if (transferSmoke) {
+        assert.deepEqual(pageErrors, [])
+        return
+      }
       const c = await enter('East')
       await partial(c)
       await c.getByRole('button', { name: '文件传输' }).click()

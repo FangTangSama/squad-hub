@@ -123,17 +123,15 @@ function Hub({ session, leave, forget, notice }: HubProps) {
   const [offline, setOffline] = useState<globalThis.File>()
   const [progress, setProgress] = useState<{ label: string; n: number; total: number }>()
   const direct = useRef<Direct | null>(null),
-    busy = useRef(false),
     abort = useRef<AbortController | null>(null),
     picker = useRef<HTMLInputElement>(null)
   const update: Status = (label, n, total) => {
-    busy.current = true
+    session.markFileBusy()
     setProgress({ label, n, total })
   }
   const finish = (s: string) => {
     session.endTransfer()
     abort.current = null
-    busy.current = false
     setProgress(undefined)
     notice(s)
   }
@@ -143,10 +141,10 @@ function Hub({ session, leave, forget, notice }: HubProps) {
       update,
       (i) => {
         setIncoming(i)
-        if (i) busy.current = true
+        if (i) session.markFileBusy()
       },
       finish,
-      () => busy.current,
+      () => session.filesBlocked,
       () => session.beginTransfer(),
     )
     direct.current = d
@@ -161,7 +159,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     if (textId !== textChannel.id) setTextId(textChannel.id)
   }, [inVoice, session.switching, session.voiceId, tab, textChannel.id, textId, dialog])
   const job = async (fn: (s: AbortSignal) => Promise<void>, label: string) => {
-    if (busy.current) return
+    if (session.filesBlocked) return
     const c = (abort.current = new AbortController())
     update('准备传输', 0, 0)
     try {
@@ -174,7 +172,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     }
   }
   const send = (f: globalThis.File) => {
-    if (!to || busy.current) return
+    if (!to || session.filesBlocked) return
     if (!session.online) {
       notice('小队连接正在恢复，文件尚未发送')
       return
