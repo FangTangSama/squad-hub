@@ -1,6 +1,6 @@
-# SquadHub 0.5.1
+# SquadHub 0.8.0
 
-> 本地开发分支基于 0.7.9。当前变更、验证和回滚见 [Windows 开发日志](docs/resilience.md)。下文保留早期版本记录。
+> [0.8.0 更新说明](docs/0.8.0.md) · [开发与测试记录](docs/resilience.md)。已在 0.7.9 的小队直接按「发布者以后怎样推送更新」操作，跳过旧版交接和首次初始化。
 
 默认面向 2 至 8 人小队，支持文字聊天、多个语音房、私密频道、声音板、屏幕或摄像头直播和文件传输。每人使用独立密钥，进入语音时默认关麦。同一成员再次登录会顶掉旧连接。
 
@@ -134,7 +134,7 @@ Go 服务启动 1 分钟后首次检查，之后每 15 分钟按 Mac 本地日�
 
 在原来运行服务的 Mac 用户下操作。两个旧版本都能直接升，不必先装过渡版。**不要重跑 `Setup.command`，不要把新包覆盖到旧目录。**
 
-1. 在下载目录运行 `shasum -a 256 SquadHub-Mac-Server-arm64.zip`，与可信的 0.5.1 `SHA256SUMS.txt` 核对。解压到新的固定目录，保留旧版目录。新版的 `launcher`、`release.zip`、`sha256` 和 `version.txt` 要放在一起，不要拆开内部 ZIP。
+1. 在下载目录运行 `shasum -a 256 SquadHub-Mac-Server-arm64.zip`，与可信的 0.8.0 `SHA256SUMS.txt` 核对。解压到新的固定目录，保留旧版目录。新版的 `launcher`、`release.zip`、`sha256` 和 `version.txt` 要放在一起，不要拆开内部 ZIP。
 2. 通知全员结束传输、直播和语音，退出小队。手动启动的服务在原终端按 Control + C。登录自启动的服务用下方命令停掉，然后把 `dev.squadhub.host.plist` 移到安全的备份目录。新安装脚本不会覆盖已有登录项。若停服失败，先确认旧进程确实已退出，不要直接开第二套服务。
 
 ```sh
@@ -147,7 +147,7 @@ launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.squadhub.host.p
 
 ## Windows 桌面版首次安装
 
-1. Windows 11 x64 用户先完全退出旧便携版，保留原目录作为回退备份。它没有更新器，需要手动安装一次。在下载目录用 PowerShell 运行 `Get-FileHash .\SquadHub-0.5.1-Windows-x64-setup.exe -Algorithm SHA256`，核对同版 `SHA256SUMS.txt`，再运行本次发布的 NSIS 安装程序。安装到当前用户，不要单独复制 EXE 或混用旧 DLL。SHA-256 只用于核对文件，之后应用内更新还会用内置公钥验证签名。
+1. Windows 11 x64 用户先完全退出旧便携版，保留原目录作为回退备份。它没有更新器，需要手动安装一次。在下载目录用 PowerShell 运行 `Get-FileHash .\SquadHub-0.8.0-Windows-x64-setup.exe -Algorithm SHA256`，核对同版 `SHA256SUMS.txt`，再运行本次发布的 NSIS 安装程序。安装到当前用户，不要单独复制 EXE 或混用旧 DLL。SHA-256 只用于核对文件，之后应用内更新还会用内置公钥验证签名。
 2. 从开始菜单打开 SquadHub，不再使用旧快捷方式。确认已连接 Tailscale；如需登录，使用小队原来的 `https://` 开头、`.ts.net` 结尾的完整地址和自己的成员密钥。进入「用户设置 → 本机」确认 Windows 客户端版本为 0.5.1。
 3. 以后配置好地址后，启动时及每 4 小时只检查更新，也可在「本机」点「检查更新」。先结束文件传输、挂断语音并停止直播，等切房完成，再点「下载安装 … 并重启」。程序会校验更新签名并退出安装；若低于服务端要求的最低版本，需先更新才能加入。验签失败不要绕过，联系房主核对包和签名。
 
@@ -155,7 +155,7 @@ launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.squadhub.host.p
 
 **打 Git 标签不会更新小队。** 首次迁移完成后，日常发布只上传一个双端更新包。Mac 完成健康检查后才会向 Windows 提供新版。独立启动器本身不随更新包替换。
 
-1. 在发布机准备比线上更高的新版本。以 0.5.2 为例，同步 npm 的 package.json 和 package-lock.json、Cargo.toml 和 Cargo.lock、tauri.conf.json 及 Go 的 server/main.go 中的 serverVersion，按兼容性决定是否提高 `minClient`，先备份上次发布文件。源码包取自 Git HEAD，构建前先提交本次发布的改动并确认工作区干净。使用原有 Windows 发布环境（Python 3.11 或更高、已安装的 npm 依赖、项目内工具缓存、Mac arm64 LiveKit、原 Windows 更新签名私钥）。**不要重新生成密钥**，不要把私钥放进仓库或发布包。
+1. 在发布机准备比线上更高的新版本。以 0.8.0 为例，同步 npm 的 package.json 和 package-lock.json、Cargo.toml 和 Cargo.lock、tauri.conf.json 及 Go 的 server/main.go 中的 serverVersion，按兼容性决定是否提高 `minClient`，先备份上次发布文件。源码包取自 Git HEAD，构建前先提交本次发布的改动并确认工作区干净。使用原有 Windows 发布环境（Python 3.11 或更高、已安装的 npm 依赖、项目内工具缓存、Mac arm64 LiveKit、原 Windows 更新签名私钥）。**不要重新生成密钥**，不要把私钥放进仓库或发布包。
 2. 在项目根目录按顺序构建。以下用新开的 PowerShell，先构建网页再编译嵌入网页的 Mac 服务。每条命令都应成功；若报错就停下，不要打包旧产物。
 
 ```powershell
@@ -173,13 +173,13 @@ go -C server build -trimpath -o ../.tools/squadhub .
 go -C server build -trimpath -o ../.tools/launcher ./cmd/launcher
 Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
 python deploy/windows.py
-python deploy/pack.py --out release/staging-0.5.2
+python deploy/pack.py --out release/staging-0.8.0
 ```
 
-3. `--out` 必须指向一个新目录。核对 `release/staging-0.5.2/SHA256SUMS.txt`，确认打包的版本、安装包和签名正确。以下命令**会向目标小队上传**。把示例域名换成自己确认过的 Tailscale HTTPS 域名（不带端口或子路径），文件名换成本次版本。只传 `-update.zip`，不要传 Mac 首装包、单独的 EXE 或源码 ZIP。
+3. `--out` 必须指向一个新目录。核对 `release/staging-0.8.0/SHA256SUMS.txt`，确认打包的版本、安装包和签名正确。以下命令**会向目标小队上传**。把示例域名换成自己确认过的 Tailscale HTTPS 域名（不带端口或子路径），文件名换成本次版本。只传 `-update.zip`，不要传 Mac 首装包、单独的 EXE 或源码 ZIP。
 
 ```powershell
-python deploy/publish.py https://your-hub.ts.net release/staging-0.5.2/SquadHub-0.5.2-update.zip
+python deploy/publish.py https://your-hub.ts.net release/staging-0.8.0/SquadHub-0.8.0-update.zip
 ```
 
 4. 脚本从本机独立凭据文件读取发布授权，目标地址必须匹配首次登记的地址。服务端检查版本、ZIP 结构和 SHA-256。一次只接受一个待安装版本，更新包上限 192 MiB。不要发送或粘贴私人凭据。

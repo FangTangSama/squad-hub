@@ -31,7 +31,7 @@ import (
 var frontend embed.FS
 var b64 = base64.RawURLEncoding
 
-var serverVersion = "0.7.9"
+var serverVersion = "0.8.0"
 
 const minClient = "0.4.0"
 

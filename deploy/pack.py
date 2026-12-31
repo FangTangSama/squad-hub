@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tomllib
@@ -97,14 +98,20 @@ def main():
     mac = out / "SquadHub-Mac-Server-arm64.zip"
     mac_dir = mac.stem
     packages = json.loads((ROOT / "package-lock.json").read_text("utf-8"))["packages"]
+    goroot = Path(os.environ.get("GOROOT") or TOOLS / "go")
+    gopath = Path((os.environ.get("GOPATH") or str(TOOLS / "gopath")).split(os.pathsep)[0])
     mac_files = {
         "launcher": launcher, "release.zip": update, "version.txt": version_file,
         "sha256": (digest(update) + "\n").encode("ascii"), "README.md": ROOT / "README.md",
         "licenses/LiveKit-LICENSE": LK / "LICENSE", "licenses/LiveKit-NOTICE": LK / "NOTICE",
+        "licenses/RNNoise-LICENSE.txt": ROOT / "public/third-party/RNNoise-LICENSE.txt",
         "licenses/frontend.txt": notices(ROOT / d for d, pkg in packages.items() if d and not pkg.get("dev")),
-        "licenses/Go.txt": notices([TOOLS / "go", *(p.parent for p in
-            (TOOLS / "gopath/pkg/mod").rglob("go.mod") if "@" in p.parent.name)]),
+        "licenses/Go.txt": notices([goroot, *(p.parent for p in
+            (gopath / "pkg/mod").rglob("go.mod") if "@" in p.parent.name)]),
     }
+    notes = ROOT / f"docs/{version}.md"
+    if notes.is_file():
+        mac_files[f"docs/{version}.md"] = notes
     for name in ("Setup.command", "Start.command", "InstallLogin.command"):
         mac_files[name] = ROOT / "deploy" / name
     archive(mac, {f"{mac_dir}/{name}": item for name, item in mac_files.items()},
