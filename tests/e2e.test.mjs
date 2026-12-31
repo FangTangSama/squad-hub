@@ -203,11 +203,51 @@ test(
       console.log('direct 5 MiB verified, server empty')
       await send(a, 'East', bytes)
       await a.getByText('确认离线投递').click()
-      await a.getByText('录像.bin', { exact: true }).waitFor()
+      await a.locator('.file').getByText('录像.bin', { exact: true }).waitFor()
       await a.getByText('离线文件已送达服务器').click()
+      await a.locator('.receipt').filter({hasText:'West'}).getByText('对方已接收并校验').waitFor()
+      await a.locator('.receipt').filter({hasText:'East'}).getByText('已上传服务器').waitFor()
       await a.screenshot({ path: '.tools/files.png', animations: 'disabled' })
       console.log('offline delivery verified')
       if (transferSmoke) {
+        await b.getByRole('button', { name: '文件传输' }).click()
+        await b.locator('.receipt').filter({hasText:'North'}).getByText('已保存并校验').waitFor()
+        await a.reload()
+        await a.getByRole('button', { name: '文件传输' }).click()
+        await a.locator('.receipt').getByText('对方已接收并校验').waitFor()
+        await a.getByTitle('重新发送给 West').click()
+        await a.getByLabel('重选原文件').setInputFiles({ name: '录像.bin', mimeType:'application/octet-stream', buffer:bytes })
+        await b.getByText('接收并保存').waitFor()
+        await b.keyboard.press('Escape')
+        await a.locator('.receipt').getByText('对方取消或正忙').waitFor()
+        await a.locator('.receipt').first().getByTitle('删除记录，不删除文件').click()
+        assert.equal(await a.locator('.receipt').count(), 2)
+        await a.reload()
+        await a.getByRole('button', { name: '文件传输' }).click()
+        await a.locator('.receipt').getByText('已上传服务器').waitFor()
+        assert.equal(await a.locator('.receipt').count(), 2)
+        await check(b)
+        console.log('receipt persistence, reselect, cancellation and deletion verified')
+        // Simulate a lost end marker. Even all bytes acknowledged must not imply a saved file.
+        await a.evaluate(() => {
+          const send = RTCDataChannel.prototype.send
+          RTCDataChannel.prototype.send = function (value) {
+            if (this.label === 'file' && value === JSON.stringify({ end: true })) {
+              window.endDropped = true
+              return
+            }
+            return send.call(this, value)
+          }
+        })
+        await send(a, 'West', bytes)
+        await b.getByText('接收并保存').click()
+        await a.waitForFunction(() => window.endDropped)
+        await a.getByTitle('取消传输').click()
+        await a.locator('.receipt').first().getByText('未收到对方回执').waitFor()
+        assert.equal(await a.locator('.receipt .verified').count(), 1)
+        await a.setViewportSize({ width: 390, height: 740 })
+        assert.ok(await a.locator('.receipts').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+        console.log('missing receipt stays unconfirmed, narrow history fits')
         assert.deepEqual(pageErrors, [])
         return
       }

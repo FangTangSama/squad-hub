@@ -44,6 +44,7 @@ import { chimes, type Effects } from './cues'
 import { preference } from './device'
 import { restoreStreamChoice } from './quality'
 import { presets, saveCodec, storedCodec, type StreamCodec } from './room'
+import { TransferHistory, useTransfers, type Transfer } from './transfer-history'
 import { FileInbox, useFileList } from './file-inbox'
 import { download, format, message, type Status } from './files'
 import { Direct, type Incoming } from './direct'
@@ -116,6 +117,8 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     [sound, setSound] = useState(true),
     [codec, setCodec] = useState<StreamCodec>(storedCodec)
   const [to, setTo] = useState(others[0] ?? '')
+  const transfers = useTransfers(api.base, profile.user)
+  const [resend, setResend] = useState<Transfer>()
   const fileList = useFileList(session, tab === 'files')
   const { storage, reload } = fileList
   const [play, setPlay] = useState(''),
@@ -146,6 +149,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
       finish,
       () => session.filesBlocked,
       () => session.beginTransfer(),
+      transfers,
     )
     direct.current = d
     return () => {
@@ -158,16 +162,19 @@ function Hub({ session, leave, forget, notice }: HubProps) {
     if (!session.switching && !session.voiceId && tab === 'voice') setTab('chat')
     if (textId !== textChannel.id) setTextId(textChannel.id)
   }, [inVoice, session.switching, session.voiceId, tab, textChannel.id, textId, dialog])
-  const job = async (fn: (s: AbortSignal) => Promise<void>, label: string) => {
+  const job = async (fn: (s: AbortSignal) => Promise<void | {browser: boolean; path?: string}>, label: string, entry: Transfer) => {
     if (session.filesBlocked) return
     const c = (abort.current = new AbortController())
+    transfers.begin(entry)
     update('准备传输', 0, 0)
     try {
-      await fn(c.signal)
-      chimes.play('saved')
-      finish(label)
+      const result = await fn(c.signal)
+      transfers.finish(result?.browser ? 'browser' : result ? 'saved' : 'stored', result?.path)
+      if (!result?.browser) chimes.play('saved')
+      finish(result?.browser ? '已交给浏览器下载' : label)
       void reload()
     } catch (e) {
+      transfers.finish(c.signal.aborted ? 'paused' : message(e) === '已取消接收' || (e instanceof DOMException && e.name === 'AbortError') ? 'cancelled' : 'failed')
       finish(c.signal.aborted ? '已暂停，重选同一文件可续传' : message(e))
     }
   }
@@ -655,6 +662,9 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                 )}
               </p>
             </div>
+            <TransferHistory log={transfers} members={others} busy={!!progress || !!incoming || !session.online}
+              label={peer => session.memberLabel(peer)} notice={notice}
+              retry={entry => { setTo(entry.peer); setResend(entry) }} />
             <FileInbox
               session={session}
               list={fileList}
@@ -666,6 +676,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
               save={f => void job(
                 signal => download(api, f, update, signal, () => session.beginTransfer()),
                 '下载操作已完成',
+                { name: f.Name, size: f.Size, peer: f.Sender === profile.user ? '' : f.Sender, kind: 'download' },
               )}
             />
           </div>
@@ -831,6 +842,21 @@ function Hub({ session, leave, forget, notice }: HubProps) {
           />
         </Modal>
       )}
+      {resend && (
+        <Modal title={'重新发送给 ' + session.memberLabel(resend.peer)} close={() => setResend(undefined)}>
+          <p>{resend.name} · {format(resend.size)}</p>
+          <p>记录不保存文件内容。请重新选择原文件，名称和大小匹配后将发给上面的成员。</p>
+          <input type="file" aria-label="重选原文件" onChange={e => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (!f) return
+            if (f.name !== resend.name || f.size !== resend.size) return notice('文件名或大小不一致，请选择原文件')
+            if (to !== resend.peer || !others.includes(to)) return notice('收件人已变更，请重新选择')
+            setResend(undefined)
+            send(f)
+          }} />
+        </Modal>
+      )}
       {offline && (
         <Modal title="离线投递" close={() => setOffline(undefined)}>
           <p>
@@ -850,7 +876,7 @@ function Hub({ session, leave, forget, notice }: HubProps) {
                 void job(async (s) => {
                   await session.beginTransfer()
                   await api.upload(offline, to, update, s, () => !session.online || peers.has(to))
-                }, '离线文件已送达服务器')
+                }, '离线文件已送达服务器', {name: offline.name, size: offline.size, peer: to, kind: 'upload'})
             }}
           >
             {peers.has(to) ? '改用直传' : '确认离线投递'}

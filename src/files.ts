@@ -225,6 +225,7 @@ export class API {
 
 // Resume into a user-selected file only after comparing its prefix with the source.
 export type Sink = {
+  path?: string
   size: number
   read: (offset: number, length: number) => Promise<Uint8Array>
   write: (bytes: Uint8Array) => Promise<void>
@@ -243,7 +244,7 @@ export async function chooseSink(name: string): Promise<Sink> {
     const size = (await handle.stat()).size
     let pos = size
     return {
-      size,
+      size, path,
       async read(offset, length) {
         await handle.seek(offset, SeekMode.Start)
         const buf = new Uint8Array(length)
@@ -304,7 +305,7 @@ export async function download(api: API, f: Stored, status: Status, signal: Abor
     const a = document.createElement('a')
     a.href = (await api.link(f.ID, signal)) + '&download=1'
     a.click()
-    return
+    return { browser: true }
   }
   const sink = await chooseSink(f.Name)
   try {
@@ -361,6 +362,7 @@ export async function download(api: API, f: Stored, status: Status, signal: Abor
       status('下载中', pos, f.Size)
     }
     if (h.digest('hex') !== f.SHA) throw Error('校验不一致，请换新文件名重试')
+    return { browser: false, path: sink.path }
   } finally {
     await sink.close()
   }

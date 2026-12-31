@@ -34,7 +34,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             audio::audio_windows, audio::start_audio, audio::stop_audio,
-            login::seal_login, login::open_login, updates::windows_update, links::open_chat_link,
+            login::seal_login, login::open_login, updates::windows_update, links::open_chat_link, links::open_transfer_folder,
             overlay::speaker_overlay, games::watch_games, games::scan_installed_games, games::game_scan_counts,
             media_cache::media_cache_has, media_cache::media_cache_read, media_cache::media_cache_write,
             media_cache::media_cache_stats, media_cache::media_cache_clear,

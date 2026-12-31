@@ -1,5 +1,6 @@
 import { Room, RoomEvent, type RemoteParticipant } from 'livekit-client'
 import { chooseSink, digest, hashPrefix, message, pause, type Sink, type Status } from './files'
+import type { Outcome, Transfer } from './transfer-history'
 import { chimes } from './cues'
 
 const topic = 'squad-file-v1'
@@ -19,6 +20,8 @@ type Call = {
   timer?: number
   channel?: RTCDataChannel
   finishing?: boolean
+  saved?: boolean
+  path?: string
 }
 const block = 1024 * 1024,
   frame = 16384,
@@ -35,6 +38,7 @@ export class Direct {
     private done: (msg: string) => void,
     private busy: () => boolean,
     private begin: () => Promise<void>,
+    private log: { begin: (info: Transfer) => void; finish: (result: Outcome, path?: string) => void },
   ) {
     room.on(RoomEvent.DataReceived, this.receive)
     room.on(RoomEvent.ParticipantDisconnected, this.gone)
@@ -48,7 +52,7 @@ export class Direct {
     this.cancel()
   }
   cancel() {
-    if (this.call) this.end(this.call, '已取消传输', true)
+    if (this.call) this.end(this.call, '已取消传输', true, 'cancelled')
   }
   private guard(c: Call, ms = 90000) {
     clearTimeout(c.timer)
@@ -66,7 +70,7 @@ export class Direct {
       destinationIdentities: [c.peer],
     })
   }
-  private end(c: Call, msg: string, notify = false) {
+  private end(c: Call, msg: string, notify = false, outcome: Outcome = 'failed') {
     if (c !== this.call) return
     this.call = undefined
     c.abort.abort()
@@ -77,6 +81,12 @@ export class Direct {
     const sink = c.sink
     c.sink = undefined
     if (sink) void sink.close().catch(() => {})
+    if (c.saved) outcome = 'saved'
+    else if (c.file && c.finishing && outcome !== 'confirmed') {
+      outcome = 'unacknowledged'
+      msg = '未收到对方回执，请先确认是否已保存'
+    }
+    this.log.finish(outcome, c.path)
     this.done(msg)
   }
   async send(file: File, peer: string) {
@@ -88,6 +98,7 @@ export class Direct {
       abort: new AbortController(),
     }
     this.call = c
+    this.log.begin({name: file.name, size: file.size, peer, kind: 'send'})
     try {
       await this.begin()
       c.abort.signal.throwIfAborted()
@@ -119,7 +130,8 @@ export class Direct {
       this.status('建立直连', sink.size, c.info.size)
       await this.signal(c, 'accept')
     } catch (e) {
-      this.end(c, message(e), true)
+      const cancelled = message(e) === '已取消接收' || (e instanceof DOMException && e.name === 'AbortError')
+      this.end(c, message(e), true, cancelled ? 'cancelled' : 'failed')
     }
   }
   private receive = (data: Uint8Array, p?: RemoteParticipant, _kind?: unknown, t?: string) => {
@@ -150,6 +162,7 @@ export class Direct {
         return
       }
       this.call = c
+      this.log.begin({name: m.name, size: m.size, peer: c.peer, kind: 'receive'})
       this.guard(c, 180000)
       chimes.play('invite')
       this.incoming({ ...c.info, from: p.identity })
@@ -158,12 +171,12 @@ export class Direct {
     const c = this.call
     if (!c || p.identity !== c.peer || m.id !== c.info.id) return
     if (m.type === 'cancel') {
-      this.end(c, '对方已取消或正忙')
+      this.end(c, '对方已取消或正忙', false, 'declined')
       return
     }
     if (m.type === 'saved' && c.file && c.finishing) {
       chimes.play('saved')
-      this.end(c, '直传完成，对方已校验')
+      this.end(c, '直传完成，对方已校验', false, 'confirmed')
       return
     }
     void this.negotiate(c, m).catch((e) => this.end(c, message(e), true))
@@ -275,9 +288,16 @@ export class Direct {
         )
           throw Error('文件不完整或校验不一致')
         c.finishing = true
+        c.path = c.sink.path
         await c.sink.close()
         c.sink = undefined
-        await this.signal(c, 'saved')
+        c.saved = true
+        try {
+          await this.signal(c, 'saved')
+        } catch {
+          this.end(c, '文件已保存并校验，回执发送失败')
+          return
+        }
         chimes.play('saved')
         this.end(c, '文件已保存，SHA-256 校验通过')
         return

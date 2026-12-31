@@ -37,3 +37,27 @@ fn chat_link_protocols() {
         assert!(web_address(input).is_err());
     }
 }
+
+// Only reveal a local parent directory. Never execute a received file or a URL.
+#[tauri::command(async)]
+pub fn open_transfer_folder(path: String) -> Result<(), &'static str> {
+    let file = std::path::Path::new(&path);
+    let disk = matches!(file.components().next(), Some(std::path::Component::Prefix(p))
+        if matches!(p.kind(), std::path::Prefix::Disk(_)));
+    if !disk || !file.is_absolute() || path.chars().any(char::is_control)
+        || path[2..].contains(':') || path.contains('"') || !file.is_file() {
+        return Err("找不到本地文件");
+    }
+    let folder = file.parent().filter(|p| p.is_dir()).ok_or("目录不存在")?;
+    let explorer = std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("缺少系统目录")?)
+        .join("explorer.exe");
+    std::process::Command::new(explorer).arg(folder).spawn().map_err(|_| "无法打开所在文件夹")?;
+    Ok(())
+}
+
+#[test]
+fn refuse_nonlocal_transfer_paths() {
+    for value in ["relative.txt", r"\\host\share\x", "https://example.com/x", "C:relative", r"C:\a:b"] {
+        assert!(open_transfer_folder(value.into()).is_err());
+    }
+}

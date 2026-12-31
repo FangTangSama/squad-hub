@@ -103,7 +103,7 @@ test('offline delivery reconciles lost receipts, retries reads and respects canc
   await send('cancel.bin')
   await p.locator('.progress').getByText(/重试/).waitFor()
   await p.getByTitle('取消传输').click()
-  await p.getByText(/已暂停/).waitFor()
+  await p.locator('.receipt').filter({hasText:'cancel.bin'}).getByText('已暂停').waitFor()
   await sleep(1200)
   assert.deepEqual(patches, [0])
   mode = 'quota'
@@ -116,5 +116,7 @@ test('offline delivery reconciles lost receipts, retries reads and respects canc
   await send('unavailable.bin')
   await p.getByText(/重选同一文件可续传/).waitFor()
   assert.deepEqual(patches, [0, 0, 0, 0])
+  await p.locator('.receipt').filter({hasText:'quota.bin'}).getByText('传输失败').waitFor()
+  await p.locator('.receipt').filter({hasText:'recovery.bin'}).getByText('已保存并校验').waitFor()
   assert.deepEqual(errors, [])
 })

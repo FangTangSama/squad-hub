@@ -1,0 +1,97 @@
+.receipts {
+  margin: 0 0 30px;
+}
+.receipts > .line {
+  margin-bottom: 10px;
+}
+.receipts > [role='alert'] {
+  color: var(--warn);
+  font-size: var(--fs-s);
+}
+.receiptEmpty {
+  padding: 16px 0;
+  color: var(--text-3);
+  font-size: var(--fs-s);
+}
+.receipt {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto 70px;
+  gap: 12px;
+  align-items: center;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+}
+.receipt > svg.lucide {
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  background: var(--bg-raised);
+  color: var(--text-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.receiptDetail b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-s);
+  text-align: left;
+}
+.receiptDetail small {
+  display: block;
+  color: var(--text-3);
+  margin-top: 4px;
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.receiptState {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+.receiptState.verified {
+  color: var(--ok);
+}
+.receiptState.stored {
+  color: var(--accent-text);
+}
+.receiptState.waiting {
+  color: var(--warn);
+}
+.receiptState.bad {
+  color: var(--danger-text);
+}
+.receiptActions {
+  display: flex;
+  justify-content: flex-end;
+}
+.receiptActions button {
+  padding: 7px;
+  border-radius: var(--r-s);
+}
+.receiptActions button:hover {
+  background: var(--bg-raised);
+}
+.receiptActions svg.lucide,
+.receiptState svg.lucide {
+  height: 16px;
+  width: 16px;
+}
+@media (max-width: 850px) {
+  .receipt {
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
+  .receiptState {
+    grid-column: 2;
+  }
+  .receiptActions {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+}
